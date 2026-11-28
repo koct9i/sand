@@ -26,7 +26,9 @@ func TestCompletionExamples(t *testing.T) {
 		{"inline", "fish", []string{"--format=j"}, map[string]string{"json": "Structured JSON"}},
 		{"bash word break", "bash", []string{"--format", "=", "j"}, map[string]string{"json": "Structured JSON"}},
 		{"integer", "fish", []string{"--port", "80"}, map[string]string{"8080": "Development HTTP", "8081": "Alternate HTTP"}},
-		{"boolean", "fish", []string{"--enabled=tr"}, map[string]string{"true": "Enabled"}},
+		{"boolean partial value", "fish", []string{"--enabled=tr"}, map[string]string{"true": "Enabled", "false": "Disabled"}},
+		{"boolean true", "fish", []string{"--enabled=true"}, map[string]string{"true": "Enabled"}},
+		{"boolean false", "fish", []string{"--enabled=false"}, map[string]string{"false": "Disabled"}},
 		{"inverse boolean", "fish", []string{"--no-col"}, map[string]string{"--no-color": "Boolean with a --no-color inverse"}},
 		{"duration", "fish", []string{"--delay", "1"}, map[string]string{"100ms": "Quick", "1s": "Normal"}},
 		{"size", "fish", []string{"--size", "2M"}, map[string]string{

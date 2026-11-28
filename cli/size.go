@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"unicode"
 
@@ -16,36 +17,72 @@ func ParseSize(s string) (uint64, error) {
 }
 
 func FormatSize(s uint64) string {
-	return strings.TrimSuffix(humanize.IBytes(s), "B")
+	if s%1024 == 0 {
+		return humanize.IBytes(s)
+	}
+	return humanize.Bytes(s)
 }
 
 type (
 	SizeFlag = struct {
-		cli.FlagBase[uint64, cli.NoConfig, sizeValue[uint64]]
+		cli.FlagBase[uint64, SizeConfig[uint64], sizeValue[uint64]]
 		sizeCompletion
 	}
 	SizeArg = struct {
-		cli.ArgumentBase[uint64, cli.NoConfig, sizeValue[uint64]]
+		cli.ArgumentBase[uint64, SizeConfig[uint64], sizeValue[uint64]]
 		sizeCompletion
 	}
 	SizeArgs = struct {
-		cli.ArgumentsBase[uint64, cli.NoConfig, sizeValue[uint64]]
+		cli.ArgumentsBase[uint64, SizeConfig[uint64], sizeValue[uint64]]
 		sizeCompletion
 	}
 
 	SSizeFlag = struct {
-		cli.FlagBase[int64, cli.NoConfig, sizeValue[int64]]
+		cli.FlagBase[int64, SizeConfig[int64], sizeValue[int64]]
 		sizeCompletion
 	}
 	SSizeArg = struct {
-		cli.ArgumentBase[int64, cli.NoConfig, sizeValue[int64]]
+		cli.ArgumentBase[int64, SizeConfig[int64], sizeValue[int64]]
 		sizeCompletion
 	}
 	SSizeArgs = struct {
-		cli.ArgumentsBase[int64, cli.NoConfig, sizeValue[int64]]
+		cli.ArgumentsBase[int64, SizeConfig[int64], sizeValue[int64]]
+		sizeCompletion
+	}
+
+	IntSizeFlag = struct {
+		cli.FlagBase[int, SizeConfig[int], sizeValue[int]]
+		sizeCompletion
+	}
+	IntSizeArg = struct {
+		cli.ArgumentBase[int, SizeConfig[int], sizeValue[int]]
+		sizeCompletion
+	}
+	IntSizeArgs = struct {
+		cli.ArgumentsBase[int, SizeConfig[int], sizeValue[int]]
+		sizeCompletion
+	}
+
+	UintSizeFlag = struct {
+		cli.FlagBase[uint, SizeConfig[uint], sizeValue[uint]]
+		sizeCompletion
+	}
+	UintSizeArg = struct {
+		cli.ArgumentBase[uint, SizeConfig[uint], sizeValue[uint]]
+		sizeCompletion
+	}
+	UintSizeArgs = struct {
+		cli.ArgumentsBase[uint, SizeConfig[uint], sizeValue[uint]]
 		sizeCompletion
 	}
 )
+
+// SizeConfig sets inclusive size limits in bytes for flags and arguments.
+// Limits are unrestricted only when both Min and Max are zero.
+type SizeConfig[T int | int64 | uint | uint64] struct {
+	Min T
+	Max T
+}
 
 var sizeSuffixes = []Suggestion{
 	{Text: "B", Note: "Bytes"},
@@ -79,32 +116,65 @@ func (sizeCompletion) Complete(_ context.Context, completion *Completion) {
 	}
 }
 
-type sizeValue[T int64 | uint64] struct {
-	val *T
+type sizeValue[T int | int64 | uint | uint64] struct {
+	val    *T
+	config SizeConfig[T]
 }
 
-func (sizeValue[T]) Create(value T, dst *T, _ cli.NoConfig) cli.Value {
+func (sizeValue[T]) Create(value T, dst *T, config SizeConfig[T]) cli.Value {
 	if dst == nil {
 		dst = new(T)
 	}
 	*dst = value
-	return &sizeValue[T]{val: dst}
+	return &sizeValue[T]{val: dst, config: config}
 }
 
 func (sizeValue[T]) ToString(value T) string {
-	// FIXME: Preserve the sign for int64 values here and in String; converting a
-	// negative default to uint64 displays a huge positive size.
+	if value < 0 {
+		return "-" + FormatSize(-uint64(value))
+	}
 	return FormatSize(uint64(value))
 }
 
 func (v *sizeValue[T]) Set(s string) error {
-	// FIXME: Handle signed inputs and check the int64 range before converting.
-	// Currently -1Ki is rejected, while 8Ei silently becomes math.MinInt64.
+	signed := false
+	limit := uint64(math.MaxUint64)
+	switch any(T(0)).(type) {
+	case int:
+		signed, limit = true, math.MaxInt
+	case int64:
+		signed, limit = true, math.MaxInt64
+	case uint:
+		limit = math.MaxUint
+	}
+	input := s
+	negative := signed && strings.HasPrefix(s, "-")
+	if negative {
+		s = s[1:]
+	}
 	n, err := ParseSize(s)
 	if err != nil {
 		return err
 	}
-	*v.val = T(n)
+	if negative {
+		limit++
+	}
+	if n > limit {
+		return fmt.Errorf("size %q overflows %T", input, T(0))
+	}
+	value := T(n)
+	if negative {
+		value = -value
+	}
+	if v.config.Min != 0 || v.config.Max != 0 {
+		if value < v.config.Min {
+			return fmt.Errorf("size %d bytes is less than minimum %d bytes", value, v.config.Min)
+		}
+		if value > v.config.Max {
+			return fmt.Errorf("size %d bytes exceeds maximum %d bytes", value, v.config.Max)
+		}
+	}
+	*v.val = value
 	return nil
 }
 
@@ -112,7 +182,7 @@ func (v *sizeValue[T]) String() string {
 	if v == nil || v.val == nil {
 		return "0"
 	}
-	return FormatSize(uint64(*v.val))
+	return v.ToString(*v.val)
 }
 
 func (v *sizeValue[T]) Get() any {
