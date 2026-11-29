@@ -561,18 +561,21 @@ func TestCompletionReplyEscapesBashMetacharacters(t *testing.T) {
 	for _, tt := range []struct {
 		name, value, addPrefix, cutPrefix, want string
 	}{
-		{name: "object", value: `{}`, want: `\{}`},
+		{name: "object", value: `{}`, want: `\{\}`},
 		{name: "nested objects", value: `children:{api:{`, want: `children:\{api:\{`},
+		{name: "nested closers", value: `children:{api:{enabled:true}}`, want: `children:\{api:\{enabled:true\}\}`},
+		{name: "closer", value: `}`, want: `\}`},
 		{name: "already escaped", value: `children:\{api:\{`, want: `children:\{api:\{`},
+		{name: "already escaped closer", value: `\}`, want: `\}`},
 		{name: "escaped backslash", value: `\\{`, want: `\\\{`},
-		{name: "double quoted", value: `name:"{"`, want: `name:"{"`},
-		{name: "single quoted", value: `name:'{'`, want: `name:'{'`},
+		{name: "double quoted", value: `name:"{}"`, want: `name:"{}"`},
+		{name: "single quoted", value: `name:'{}'`, want: `name:'{}'`},
 		{name: "escaped quote", value: `name:"a\"{"`, want: `name:"a\"{"`},
-		{name: "mixed quotes", value: `{name:'{'}`, want: `\{name:'{'}`},
+		{name: "mixed quotes", value: `{name:'{'}`, want: `\{name:'{'\}`},
 		{name: "redirections", value: `value<>file`, want: `value\<\>file`},
 		{name: "process substitution", value: `<(input)>(output)`, want: `\<\(input\)\>\(output\)`},
 		{name: "operators", value: `a&&b||c;d&e|f`, want: `a\&\&b\|\|c\;d\&e\|f`},
-		{name: "substitutions", value: "$(id)`id`${name}", want: "\\$\\(id\\)\\`id\\`\\$\\{name}"},
+		{name: "substitutions", value: "$(id)`id`${name}", want: "\\$\\(id\\)\\`id\\`\\$\\{name\\}"},
 		{name: "globs", value: `file*[ab]?.txt`, want: `file\*\[ab]\?.txt`},
 		{name: "history", value: `!value`, want: `\!value`},
 		{name: "comment", value: `#value`, want: `\#value`},
@@ -585,7 +588,7 @@ func TestCompletionReplyEscapesBashMetacharacters(t *testing.T) {
 		{name: "unfinished quotes", value: `name:"<a>`, want: `name:"<a>`},
 		{name: "after quotes", value: `"<a>"<b>`, want: `"<a>"\<b\>`},
 		{name: "trailing escape", value: `value\`, want: `value\`},
-		{name: "other punctuation", value: `]:},=+@%/-_`, want: `]:},=+@%/-_`},
+		{name: "other punctuation", value: `]:,=+@%/-_`, want: `]:,=+@%/-_`},
 		{name: "prefixes", value: `path/{`, addPrefix: "--output=", cutPrefix: "--output=path/", want: `\{`},
 		{name: "metacharacter prefixes", value: `path/<file>`, addPrefix: "--output=", cutPrefix: "--output=path/", want: `\<file\>`},
 		{name: "metacharacter added prefix", value: `file>`, addPrefix: "<", want: `\<file\>`},
@@ -608,19 +611,67 @@ func TestCompletionReplyEscapesBashMetacharacters(t *testing.T) {
 
 func TestCompletionReplyQuotingAcrossShells(t *testing.T) {
 	for _, tt := range []struct{ shell, want string }{
-		{"bash", "\\{host:\\<value\\>\\&\\(x\\)\n"},
-		{"fish", "{host:<value>&(x)\tServer host\n"},
-		{"zsh", "{host\\:<value>&(x):Server host\n"},
+		{"bash", "\\{host:\\<value\\>\\&\\(x\\)\\}\n"},
+		{"fish", "{host:<value>&(x)}\tServer host\n"},
+		{"zsh", "{host\\:<value>&(x)}:Server host\n"},
 	} {
 		t.Run(tt.shell, func(t *testing.T) {
 			completion := &Completion{Shell: tt.shell}
-			completion.Suggest("{host:<value>&(x)", "Server host")
+			completion.Suggest("{host:<value>&(x)}", "Server host")
 			var output strings.Builder
 			if err := completion.Reply(&output); err != nil {
 				t.Fatal(err)
 			}
-			if output.String() != tt.want || !slices.Equal(completion.Output, []Suggestion{{Text: "{host:<value>&(x)", Note: "Server host"}}) {
+			if output.String() != tt.want || !slices.Equal(completion.Output, []Suggestion{{Text: "{host:<value>&(x)}", Note: "Server host"}}) {
 				t.Fatalf("Reply = %q, values = %v; want %q and an unchanged candidate", output.String(), completion.Output, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompletionFormatReplyUnescapesPunctuation(t *testing.T) {
+	for _, tt := range []struct {
+		name, value, addPrefix, cutPrefix, want string
+	}{
+		{name: "object", value: `\{enabled:true\}`, want: `{enabled:true}`},
+		{name: "nested objects", value: `children:\{api:\{enabled:true\}\}`, want: `children:{api:{enabled:true}}`},
+		{name: "structural punctuation", value: `\{tags\:\[a\,b\]\}`, want: `{tags:[a,b]}`},
+		{name: "unescaped punctuation", value: `{tags:[a,b]}`, want: `{tags:[a,b]}`},
+		{name: "double quoted", value: `name:"\\{\\}"`, want: `name:"\\{\\}"`},
+		{name: "single quoted", value: `name:'\{\}'`, want: `name:'\{\}'`},
+		{name: "single quoted escaped quote", value: `\{name:'it\'s'\}`, want: `{name:'it\'s'}`},
+		{name: "single quoted backslash", value: `\{name:'\\'\}`, want: `{name:'\\'}`},
+		{name: "escaped quote", value: `\{name:"a\"\\}"\}`, want: `{name:"a\"\\}"}`},
+		{name: "escaped backslash", value: `\\\{`, want: `\\{`},
+		{name: "other escapes", value: `value\n\t\\`, want: `value\n\t\\`},
+		{name: "trailing escape", value: `value\`, want: `value\`},
+		{name: "prefixes", value: `\{enabled:true\}`, addPrefix: "--config=", cutPrefix: `--config=\{`, want: `enabled:true}`},
+		{name: "added prefix", value: "enabled:true", addPrefix: `--config=\{`, want: `--config={enabled:true`},
+	} {
+		for _, shell := range []string{shellFish, shellZsh} {
+			t.Run(shell+"/"+tt.name, func(t *testing.T) {
+				completion := &Completion{Shell: shell, AddPrefix: tt.addPrefix, CutPrefix: tt.cutPrefix}
+				for range 2 {
+					if got, ok := completion.formatReply(tt.value); !ok || got != tt.want {
+						t.Fatalf("formatReply(%q) = %q, %t; want %q, true", tt.value, got, ok, tt.want)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCompletionReplyPreservesUnknownShellEscapes(t *testing.T) {
+	for _, shell := range []string{"", "unknown"} {
+		t.Run(shell, func(t *testing.T) {
+			completion := &Completion{Shell: shell}
+			completion.Suggest(`\{value\:true\}`, "Value")
+			var output strings.Builder
+			if err := completion.Reply(&output); err != nil {
+				t.Fatal(err)
+			}
+			if want := "\\{value\\:true\\}\n"; output.String() != want {
+				t.Fatalf("Reply = %q, want %q", output.String(), want)
 			}
 		})
 	}

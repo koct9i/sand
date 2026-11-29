@@ -13,38 +13,38 @@ import (
 
 func TestMakeCompletion(t *testing.T) {
 	for _, tt := range []struct{ input, token, pointer, closer string }{
-		{``, "", "", ""},
-		{` `, "", "", ""},
-		{`{`, "", "/", "}"},
+		{``, ``, ``, ``},
+		{` `, ``, ``, ``},
+		{`{`, ``, "/", "}"},
 		{`{a`, "a", "/", "}"},
-		{`{a:`, "", "/a", "}"},
-		{`\{a\:`, "", "/a", "}"},
+		{`{a:`, ``, "/a", "}"},
+		{`\{a\:`, ``, "/a", "}"},
 		{`\{a\:\[0`, "0", "/a/0", "]}"},
 		{`\{a\:\{b`, "b", "/a/", "}}"},
-		{`{a:[ `, "", "/a/0", "]}"},
+		{`{a:[ `, ``, "/a/0", "]}"},
 		{`{a:[0`, "0", "/a/0", "]}"},
-		{`{a:[0 `, "", "/a/1", "]}"},
-		{`{a:[0,`, "", "/a/1", "]}"},
+		{`{a:[0 `, ``, "/a/1", "]}"},
+		{`{a:[0,`, ``, "/a/1", "]}"},
 		{`{a:[0 bare`, "bare", "/a/1", "]}"},
-		{`{a:[0 bare `, "", "/a/2", "]}"},
+		{`{a:[0 bare `, ``, "/a/2", "]}"},
 		{`{a:[0 {b`, "b", "/a/1/", "}]}"},
-		{`{a:[0 {b:`, "", "/a/1/b", "}]}"},
-		{`{a:[0 {b:true`, "true", "/a/1/b", "}]}"},
-		{`{a:[0 {b:true `, "", "/a/1/", "}]}"},
-		{`{a:[0 {b:true}`, "", "/a/2", "]}"},
-		{`{a:[0 {b:true}]`, "", "/", "}"},
-		{`{a:[0 {b:true}]}`, "", "", ""},
+		{`{a:[0 {b:`, ``, "/a/1/b", "}]}"},
+		{`{a:[0 {b:true`, `true`, "/a/1/b", "}]}"},
+		{`{a:[0 {b:true `, ``, "/a/1/", "}]}"},
+		{`{a:[0 {b:true}`, ``, "/a/2", "]}"},
+		{`{a:[0 {b:true}]`, ``, "/", "}"},
+		{`{a:[0 {b:true}]}`, ``, ``, ``},
 		{`{a:1 b`, "b", "/", "}"},
 		{`{a:1 a`, "a", "/", "}"},
-		{`{a:1 b:`, "", "/b", "}"},
-		{`{a:1,`, "", "/", "}"},
-		{`{'a/b~c':[1 `, "", "/a~1b~0c/1", "]}"},
-		{`{'':`, "", "/", "}"},
+		{`{a:1 b:`, ``, "/b", "}"},
+		{`{a:1,`, ``, "/", "}"},
+		{`{'a/b~c':[1 `, ``, "/a~1b~0c/1", "]}"},
+		{`{'':`, ``, "/", "}"},
 		{`{a:bare`, "bare", "/a", "}"},
 		{`{a:0`, "0", "/a", "}"},
 		{`{a:'text'`, "text", "/a", "}"},
-		{`{a:''`, "", "/a", "}"},
-		{`[''`, "", "/0", "]"},
+		{`{a:''`, ``, "/a", "}"},
+		{`[''`, ``, "/0", "]"},
 		{`{a:'unfinished`, "unfinished", "/a", "'}"},
 		{`{a:'it\'s`, "it's", "/a", "'}"},
 		{`{'na`, "na", "/", "'}"},
@@ -52,25 +52,25 @@ func TestMakeCompletion(t *testing.T) {
 		{`{a:"x\`, `x\`, "/a", `"}`},
 		{`{a:"\u12`, `\u12`, "/a", `"}`},
 		{`[1e`, "1e", "/0", "]"},
-		{`[1e `, "", "/0", "]"},
-		{`[1e/* done */`, "", "/0", "]"},
+		{`[1e `, ``, "/0", "]"},
+		{`[1e/* done */`, ``, "/0", "]"},
 		{`[1 -`, "-", "/1", "]"},
-		{`[1 - /* done */`, "", "/1", "]"},
-		{`[1 ?`, "", "/1", "]"},
-		{`'root`, "root", "", "'"},
-		{`hello`, "hello", "", ""},
-		{`42`, "42", "", ""},
-		{`42 `, "", "", ""},
-		{`true`, "true", "", ""},
-		{`null`, "null", "", ""},
-		{`# comment only`, "", "", ""},
-		{`{a:/* comment */`, "", "/a", "}"},
-		{`[1/* comment */`, "", "/1", "]"},
-		{"[1 # comment\n", "", "/1", "]"},
-		{`[1 2 3 4 5 6 7 8 9 10 `, "", "/10", "]"},
+		{`[1 - /* done */`, ``, "/1", "]"},
+		{`[1 ?`, ``, "/1", "]"},
+		{`'root`, "root", ``, "'"},
+		{`hello`, `hello`, ``, ``},
+		{`42`, `42`, ``, ``},
+		{`42 `, ``, ``, ``},
+		{`true`, `true`, ``, ``},
+		{`null`, `null`, ``, ``},
+		{`# comment only`, ``, ``, ``},
+		{`{a:/* comment */`, ``, "/a", "}"},
+		{`[1/* comment */`, ``, "/1", "]"},
+		{"[1 # comment\n", ``, "/1", "]"},
+		{`[1 2 3 4 5 6 7 8 9 10 `, ``, "/10", "]"},
 		{`{a:` + strings.Repeat("x", 8192), strings.Repeat("x", 8192), "/a", "}"},
 		{`{a:'` + strings.Repeat("x", 8192), strings.Repeat("x", 8192), "/a", "'}"},
-		{`[1` + strings.Repeat(" ", 8192), "", "/1", "]"},
+		{`[1` + strings.Repeat(` `, 8192), ``, "/1", "]"},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
 			got := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)))
@@ -105,12 +105,12 @@ func TestMakeCompletionValuePosition(t *testing.T) {
 
 func TestMakeCompletionStart(t *testing.T) {
 	for _, tt := range []struct{ input, source string }{
-		{``, ""},
-		{" \t\r\n", ""},
-		{`{`, ""},
+		{``, ``},
+		{" \t\r\n", ``},
+		{`{`, ``},
 		{`{na`, "na"},
-		{`{name:`, ""},
-		{`\{a\:`, ""},
+		{`{name:`, ``},
+		{`\{a\:`, ``},
 		{`\{name\:he`, "he"},
 		{`\{name\:'it\'s`, `'it\'s`},
 		{`{name:""`, `""`},
@@ -124,18 +124,18 @@ func TestMakeCompletionStart(t *testing.T) {
 		{`{name:'x'/* done */en`, "en"},
 		{`/* 日本語 */{na`, "na"},
 		{`{a:[0`, "0"},
-		{`{a:[0 `, ""},
-		{`{a:[0/* done */`, ""},
-		{`[1e `, ""},
-		{`[1e/* done */`, ""},
-		{`{a:[0,`, ""},
+		{`{a:[0 `, ``},
+		{`{a:[0/* done */`, ``},
+		{`[1e `, ``},
+		{`[1e/* done */`, ``},
+		{`{a:[0,`, ``},
 		{`[1 -`, "-"},
 		{`[1/* done */2e-`, "2e-"},
-		{`{a:/* done */`, ""},
-		{"{a:1 # done\n", ""},
-		{"{a:1 // done\r", ""},
+		{`{a:/* done */`, ``},
+		{"{a:1 # done\n", ``},
+		{"{a:1 // done\r", ``},
 		{`["# /* //"`, `"# /* //"`},
-		{`{name:'x'}`, ""},
+		{`{name:'x'}`, ``},
 		{`{name:'` + strings.Repeat("x", 8192), `'` + strings.Repeat("x", 8192)},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
@@ -182,7 +182,7 @@ func TestMakeCompletionKeys(t *testing.T) {
 		{`{a:1 b:[{c:2} {d:3 `, []string{"d"}},
 		{`{a:1 b:[] `, []string{"a", "b"}},
 		{`{"\u0061":1 'two words':2 n`, []string{"a", "two words"}},
-		{`{'':1 n`, []string{""}},
+		{`{'':1 n`, []string{``}},
 		{`{a:1 /* b:2 */ n`, []string{"a"}},
 		{"{a:1 // b:2\nn", []string{"a"}},
 		{`{a:{x:1} a:{y`, nil},
@@ -210,7 +210,7 @@ func TestMakeCompletionWrap(t *testing.T) {
 	}{
 		{"unwrapped", `{a:1 b`, 0, Completion{Token: "b", Pointer: "/", Closer: "}", Start: 5, Keys: []string{"a"}}},
 		{"empty object", ``, '{', Completion{Pointer: "/", Wrap: '{'}},
-		{"object prefix", `na`, '{', Completion{Token: "na", Pointer: "/", Wrap: '{'}},
+		{"object prefix", `na`, '{', Completion{Token: `na`, Pointer: "/", Wrap: '{'}},
 		{"object value", `a:1`, '{', Completion{Token: "1", Pointer: "/a", Start: 2, Value: true, Keys: []string{"a"}, Wrap: '{'}},
 		{"nested object", `a:{b:1 `, '{', Completion{Pointer: "/a/", Closer: "}", Start: 7, Keys: []string{"b"}, Wrap: '{'}},
 		{"explicit object", `{a:1 b`, '{', Completion{Token: "b", Pointer: "/", Closer: "}", Start: 5, Keys: []string{"a"}}},
@@ -220,7 +220,7 @@ func TestMakeCompletionWrap(t *testing.T) {
 		{"comment before implicit object", `/* { */ a:1 b`, '{', Completion{Token: "b", Pointer: "/", Start: 12, Keys: []string{"a"}, Wrap: '{'}},
 		{"comment only", `/* done */`, '{', Completion{Pointer: "/", Start: 10, Wrap: '{'}},
 		{"active comment", `# note`, '{', Completion{Pointer: "/", Start: -1, Wrap: '{'}},
-		{"unfinished key", `'na`, '{', Completion{Token: "na", Pointer: "/", Closer: "'", Wrap: '{'}},
+		{"unfinished key", `'na`, '{', Completion{Token: `na`, Pointer: "/", Closer: "'", Wrap: '{'}},
 		{"completed object", `{}`, '{', Completion{Start: 2}},
 		{"empty array", ``, '[', Completion{Pointer: "/0", Value: true, Wrap: '['}},
 		{"array values", `1 2`, '[', Completion{Token: "2", Pointer: "/1", Start: 2, Value: true, Wrap: '['}},
@@ -232,6 +232,9 @@ func TestMakeCompletionWrap(t *testing.T) {
 			reader.Wrap(tt.wrap)
 			got := MakeCompletion(reader)
 			got.canClose = false // Compare the public parser state.
+			got.canComma = false
+			got.input = ``
+			got.scalar = 0
 			got.finished = false
 			if len(got.Keys) == 0 {
 				got.Keys = nil
@@ -263,13 +266,13 @@ func TestCompletionFieldsTags(t *testing.T) {
 		private  string
 	}
 	want := map[string]string{
-		"promoted:":    "Direct field",
-		"enabled:":     "Enable the service",
-		"name:":        "Service name",
-		"Count:":       "",
-		`"two words":`: "Quoted name",
-		`"true":`:      "Reserved name",
-		`"a,b":`:       "Comma in name",
+		"promoted:":    "Direct field /promoted",
+		"enabled:":     "Enable the service /enabled",
+		"name:":        "Service name /name",
+		"Count:":       "/Count",
+		`"two words":`: "Quoted name /two words",
+		`"true":`:      "Reserved name /true",
+		`"a,b":`:       "Comma in name /a,b",
 	}
 	for _, s := range []any{config{}, (*config)(nil), reflect.TypeFor[config]()} {
 		got := map[string]string{}
@@ -279,7 +282,7 @@ func TestCompletionFieldsTags(t *testing.T) {
 		}
 		got = map[string]string{"existing": "Keep this entry"}
 		Completion{Pointer: "/", Token: "na"}.Complete(s, got)
-		if want := map[string]string{"existing": "Keep this entry", "name:": "Service name"}; !reflect.DeepEqual(got, want) {
+		if want := map[string]string{"existing": "Keep this entry", "name:": "Service name /name"}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("prefix completion = %v, want %v", got, want)
 		}
 	}
@@ -319,7 +322,7 @@ func TestCompletionFieldsPointers(t *testing.T) {
 			got, want := map[string]string{}, map[string]string{}
 			Completion{Pointer: tt.pointer, Token: tt.prefix}.Complete((*config)(nil), got)
 			if tt.completion != "" {
-				want[tt.completion+":"] = tt.description
+				want[tt.completion+":"] = tt.description + " " + tt.pointer + tt.completion
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %v, want %v", got, want)
@@ -344,7 +347,7 @@ func TestCompletionMapKeys(t *testing.T) {
 		input string
 		want  map[string]string
 	}{
-		{`children:{`, map[string]string{"_key_:": "/children/_key_", "}": "close"}},
+		{`children:{`, map[string]string{"_key_:": "/children/_key_", "}": "close /children/"}},
 		{`children:{api`, map[string]string{"api:": "/children/api"}},
 		{`children:{api `, map[string]string{":": "/children/api"}},
 		{"children:\n\\{a\n", map[string]string{":": "/children/a"}},
@@ -355,9 +358,9 @@ func TestCompletionMapKeys(t *testing.T) {
 		{`children:{api /* unfinished`, map[string]string{}},
 		{`children:{'two words`, map[string]string{`"two words":`: "/children/two words"}},
 		{`children:{'a/b~c`, map[string]string{`"a/b~c":`: "/children/a~1b~0c"}},
-		{`children:{_key_:{} `, map[string]string{"}": "close"}},
+		{`children:{_key_:{} `, map[string]string{"}": "close /children/"}},
 		{`children:{api:{} api`, map[string]string{}},
-		{`children:{api:{children:{`, map[string]string{"_key_:": "/children/api/children/_key_", "}}}": "close"}},
+		{`children:{api:{children:{`, map[string]string{"_key_:": "/children/api/children/_key_", "}": "close /children/api/children/", "}}}": "close /"}},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader(tt.input))
@@ -386,18 +389,18 @@ func TestCompletionValues(t *testing.T) {
 		root                  any
 		want                  []string
 	}{
-		{name: "map field", root: config{}, pointer: "/map", want: []string{"{}", "null"}},
-		{name: "nested map", root: (*config)(nil), pointer: "/map/primary", want: []string{"{}", "null"}},
-		{name: "empty map key", root: reflect.TypeFor[config](), pointer: "/map/", want: []string{"{}", "null"}},
+		{name: "map field", root: config{}, pointer: "/map", want: []string{"{", "null"}},
+		{name: "nested map", root: (*config)(nil), pointer: "/map/primary", want: []string{"{", "null"}},
+		{name: "empty map key", root: reflect.TypeFor[config](), pointer: "/map/", want: []string{"{", "null"}},
 		{name: "pointer", root: config{}, pointer: "/pointer", want: []string{"true", "false", "null"}},
 		{name: "array", root: config{}, pointer: "/servers", want: []string{"["}},
-		{name: "array element", root: config{}, pointer: "/servers/0", want: []string{"{}", "null"}},
+		{name: "array element", root: config{}, pointer: "/servers/0", want: []string{"{", "null"}},
 		{name: "slice", root: config{}, pointer: "/slice", want: []string{"[", "null"}},
 		{name: "slice element", root: config{}, pointer: "/slice/3", want: []string{"true", "false"}},
 		{name: "escaped name", root: config{}, pointer: "/a~1b~0c", want: []string{"true", "false"}},
 		{name: "empty field name", root: config{}, pointer: "/", want: []string{"", "0"}},
-		{name: "empty struct", root: struct{}{}, want: []string{"{}"}},
-		{name: "root map", root: map[int]string{}, want: []string{"{}", "null"}},
+		{name: "empty struct", root: struct{}{}, want: []string{"{", "{}"}},
+		{name: "root map", root: map[int]string{}, want: []string{"{", "null"}},
 		{name: "boolean prefix", root: true, prefix: "t", want: []string{"true"}},
 		{name: "null prefix", root: config{}, pointer: "/map", prefix: "nu", want: []string{"null"}},
 		{name: "string", root: "", want: []string{"", "_str_"}},
@@ -411,7 +414,7 @@ func TestCompletionValues(t *testing.T) {
 		{name: "empty byte array", root: [0]byte{}, want: []string{`""`}},
 		{name: "text value", root: time.Time{}, want: []string{`"`}},
 		{name: "text pointer", root: (*time.Time)(nil), want: []string{`"`, "null"}},
-		{name: "any", root: reflect.TypeFor[any](), want: []string{"{}", "[", "true", "false", `""`, "0", "null"}},
+		{name: "any", root: reflect.TypeFor[any](), want: []string{"{", "[", "true", "false", `""`, "0", "null"}},
 		{name: "unsupported", root: make(chan int)},
 		{name: "nil"},
 		{name: "unknown field", root: config{}, pointer: "/missing"},
@@ -423,6 +426,9 @@ func TestCompletionValues(t *testing.T) {
 			got, want := map[string]string{"existing": "Keep this entry"}, map[string]string{"existing": "Keep this entry"}
 			for _, value := range tt.want {
 				want[value] = tt.pointer
+				if value == "{}" {
+					want[value] = "close " + tt.pointer + "/"
+				}
 			}
 			completion := Completion{Pointer: tt.pointer, Token: tt.prefix, Value: true}
 			completion.Complete(tt.root, got)
@@ -459,7 +465,7 @@ func TestCompletionValuesStruct(t *testing.T) {
 		{name: "null prefix", root: (*server)(nil), prefix: "nu", nullable: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			want := map[string]string{"{}": tt.pointer, "{host:": "Server host", `{"true":`: ""}
+			want := map[string]string{"{": tt.pointer, "{}": "close " + tt.pointer + "/", "{host:": "Server host " + tt.pointer + "/host", `{"true":`: tt.pointer + "/true"}
 			if tt.nullable {
 				want["null"] = tt.pointer
 			}
@@ -485,12 +491,12 @@ func TestCompletionComplete(t *testing.T) {
 		input string
 		want  map[string]string
 	}{
-		{"", map[string]string{"{}": "", "{enabled:": "Enable service"}},
-		{"{", map[string]string{"enabled:": "Enable service", "}": "close"}},
-		{"{enabled:", map[string]string{"true": "/enabled", "false": "/enabled"}},
-		{"{enabled:t", map[string]string{"true": "/enabled"}},
-		{"{enabled:true", map[string]string{"true": "/enabled"}},
-		{"{enabled:true ", map[string]string{"}": "close"}},
+		{"", map[string]string{"{": "", "{}": "close /", "{enabled:": "Enable service /enabled"}},
+		{"{", map[string]string{"enabled:": "Enable service /enabled", "}": "close /"}},
+		{"{enabled:", map[string]string{"true": "Enable service /enabled", "false": "Enable service /enabled"}},
+		{"{enabled:t", map[string]string{"true": "Enable service /enabled"}},
+		{"{enabled:true", map[string]string{"true": "Enable service /enabled"}},
+		{"{enabled:true ", map[string]string{"}": "close /"}},
 		{"{enabled:true}", map[string]string{"": ""}},
 		{"{/* unfinished", map[string]string{}},
 	} {
@@ -527,20 +533,20 @@ func TestCompletionFinishAndClosers(t *testing.T) {
 		{name: "finished object", input: "server:{host:a}", wrap: '{', want: map[string]string{"": ""}},
 		{name: "finished array", input: "ports:[]", wrap: '{', want: map[string]string{"": ""}},
 		{name: "finished document", input: "{}", want: map[string]string{"": ""}},
-		{name: "finished nested object", input: "servers:[{}", wrap: '{', want: map[string]string{"": "", "]": "close"}},
-		{name: "finished nested array", input: "server:{ports:[]", wrap: '{', want: map[string]string{"": "", "}": "close"}},
+		{name: "finished nested object", input: "servers:[{}", wrap: '{', want: map[string]string{"": "", "]": "close /servers/"}},
+		{name: "finished nested array", input: "server:{ports:[]", wrap: '{', want: map[string]string{"": "", "}": "close /server/"}},
 		{name: "string prefix", input: "name:'hel", wrap: '{', want: map[string]string{"hel": "/name"}},
 		{name: "escaped string prefix", input: "name:'\\u0061", wrap: '{', want: map[string]string{"a": "/name"}},
 		{name: "nested value prefix", input: "server:{host:a", wrap: '{', want: map[string]string{"a": "/server/host"}},
-		{name: "after trivia", input: "ports:[1 /* done */", wrap: '{', want: map[string]string{"": "/ports/1", "0": "/ports/1", "]": "close"}},
+		{name: "after trivia", input: "ports:[1 /* done */", wrap: '{', want: map[string]string{"": "/ports/1", "0": "/ports/1", "]": "close /ports/"}},
 		{name: "wrong value prefix", input: "{enabled:hello", want: map[string]string{}},
 		{name: "unfinished number prefix", input: "{ports:[-", want: map[string]string{"-": "/ports/0"}},
 		{name: "missing value", input: "{enabled:", want: map[string]string{"true": "/enabled", "false": "/enabled"}},
-		{name: "unfinished key", input: "{name", want: map[string]string{"name:": ""}},
+		{name: "unfinished key", input: "{name", want: map[string]string{"name:": "/name"}},
 		{name: "key missing colon", input: "{name ", want: map[string]string{":": "/name"}},
 		{name: "wrapped key missing colon", input: "name\n", wrap: '{', want: map[string]string{":": "/name"}},
 		{name: "unknown value prefix", input: "{unknown:1", want: map[string]string{}},
-		{name: "semantic options do not restrict closers", input: "{unknown:1 ", root: struct{}{}, opts: []json.Options{json.RejectUnknownMembers(true)}, want: map[string]string{"}": "close"}},
+		{name: "semantic options do not restrict closers", input: "{unknown:1 ", root: struct{}{}, opts: []json.Options{json.RejectUnknownMembers(true)}, want: map[string]string{"}": "close /"}},
 		{name: "duplicates allowed by default", input: "{name:a name:b", want: map[string]string{"b": "/name"}},
 		{name: "duplicates allowed", input: "{name:a name:b", opts: []json.Options{jsontext.AllowDuplicateNames(true)}, want: map[string]string{"b": "/name"}},
 		{name: "array wrapping", input: "[1", wrap: '[', root: reflect.TypeFor[[][]int](), want: map[string]string{"1": "/0/0"}},
@@ -558,6 +564,182 @@ func TestCompletionFinishAndClosers(t *testing.T) {
 			completion.Complete(root, got)
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("Complete = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompletionValueNotes(t *testing.T) {
+	type service struct {
+		Enabled bool `json:"enabled" help:"Enable the service"`
+	}
+	type config struct {
+		Nested   service            `json:"nested"`
+		Children map[string]service `json:"children" help:"Named services"`
+		Ports    []int              `json:"ports" help:"Listening ports"`
+	}
+	for _, tt := range []struct{ pointer, candidate, note string }{
+		{"/nested/enabled", "true", "Enable the service /nested/enabled"},
+		{"/children/api", "{", "Named services /children/api"},
+		{"/children/api", "{}", "close /children/api/"},
+		{"/children/api/enabled", "false", "Enable the service /children/api/enabled"},
+		{"/ports/0", "0", "Listening ports /ports/0"},
+	} {
+		t.Run(tt.pointer, func(t *testing.T) {
+			completion := Completion{Pointer: tt.pointer, Value: true}
+			results := map[string]string{}
+			completion.Complete(config{}, results)
+			if note, found := results[tt.candidate]; !found || note != tt.note {
+				t.Fatalf("candidate %q: note %q, found %t; want %q", tt.candidate, note, found, tt.note)
+			}
+		})
+	}
+}
+
+func TestCompletionSuggestComma(t *testing.T) {
+	type config struct {
+		ABC string `json:"abc"`
+		Def bool   `json:"def"`
+	}
+	type values struct {
+		Numbers []float64      `json:"numbers"`
+		Bytes   []byte         `json:"bytes"`
+		When    time.Time      `json:"when"`
+		Pointer *string        `json:"pointer"`
+		Any     any            `json:"any"`
+		Server  config         `json:"server"`
+		Named   map[string]int `json:"named"`
+	}
+	type names struct {
+		Name      string `json:"name"`
+		Namespace string `json:"namespace"`
+	}
+	for _, tt := range []struct {
+		input string
+		wrap  byte
+		root  any
+		want  []string
+	}{
+		{input: "{", want: []string{"{abc:", "{def:", "{}"}},
+		{input: "{na", root: names{}, want: []string{"{name:", "{namespace:"}},
+		{input: "{a", want: []string{"{abc", "{abc:"}},
+		{input: "{'a", want: []string{"{abc", "{abc:"}},
+		{input: "{abc", want: []string{"{abc", "{abc:"}},
+		{input: "{unknown", want: []string{"{unknown"}},
+		{input: "{abc:", want: []string{"{abc:", "{abc:_str_"}},
+		{input: "{abc:x", want: []string{"{abc:x", "{abc:x,", "{abc:x}"}},
+		{input: "{abc:x,", want: []string{"{abc:x,def", "{abc:x,def:", "{abc:x,}"}},
+		{input: "{abc ", want: []string{"{abc :"}},
+		{input: "{def:", want: []string{"{def:false", "{def:true"}},
+		{input: "{def:t", want: []string{"{def:true", "{def:true,", "{def:true}"}},
+		{input: "{def:true", want: []string{"{def:true", "{def:true,", "{def:true}"}},
+		{input: "{abc:x}", want: []string{"{abc:x}"}},
+		{input: "abc:x", wrap: '{', want: []string{"abc:x", "abc:x,"}},
+		{input: "{abc:'two words'", want: []string{"{abc:'two words'", "{abc:'two words',", "{abc:'two words'}"}},
+		{input: "{abc:'two w", want: []string{`{abc:"two w"`, `{abc:"two w",`, `{abc:"two w"}`}},
+		{input: `{abc:"\u0078"`, want: []string{`{abc:"\u0078"`, `{abc:"\u0078",`, `{abc:"\u0078"}`}},
+		{input: `\{abc\:x`, want: []string{`\{abc\:x`, `\{abc\:x,`, `\{abc\:x}`}},
+		{input: "{numbers:[1.00e+02", root: values{}, want: []string{"{numbers:[1.00e+02", "{numbers:[1.00e+02,", "{numbers:[1.00e+02]", "{numbers:[1.00e+02]}"}},
+		{input: "{numbers:[1e", root: values{}, want: []string{"{numbers:[1e"}},
+		{input: "{numbers:[1,", root: values{}, want: []string{"{numbers:[1,0", "{numbers:[1,0,", "{numbers:[1,0]", "{numbers:[1,0]}", "{numbers:[1,]", "{numbers:[1,]}"}},
+		{input: "{bytes:", root: values{}, want: []string{`{bytes:""`, "{bytes:null"}},
+		{input: "{bytes:null", root: values{}, want: []string{"{bytes:null", "{bytes:null,", "{bytes:null}"}},
+		{input: `{bytes:""`, root: values{}, want: []string{`{bytes:""`, `{bytes:"",`, `{bytes:""}`, "{bytes:null"}},
+		{input: `{when:"2026-11-29T00:00:00Z"`, root: values{}, want: []string{`{when:"2026-11-29T00:00:00Z",`, `{when:"2026-11-29T00:00:00Z"}`}},
+		{input: "{pointer:null", root: values{}, want: []string{"{pointer:null", "{pointer:null,", "{pointer:null}"}},
+		{input: "{any:x", root: values{}, want: []string{"{any:x,", "{any:x}"}},
+		{input: "{server:{abc:x}", root: values{}, want: []string{"{server:{abc:x},", "{server:{abc:x}}"}},
+		{input: "{named:{", root: values{}, want: []string{"{named:{_key_", "{named:{_key_:", "{named:{}", "{named:{}}"}},
+		{input: "{named:{entry", root: values{}, want: []string{"{named:{entry", "{named:{entry:"}},
+		{input: "1", root: 0, want: []string{"1"}},
+		{input: "1", wrap: '{', root: 0, want: []string{"1"}},
+		{input: "1", wrap: '[', root: []int{}, want: []string{"1", "1,"}},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			reader := NewRelaxedReader(strings.NewReader(tt.input))
+			reader.Wrap(tt.wrap)
+			completion := MakeCompletion(reader)
+			completion.SuggestComma = true
+			root := tt.root
+			if root == nil {
+				root = config{}
+			}
+			completions := map[string]string{}
+			completion.Complete(root, completions)
+			var got []string
+			for replacement, note := range completions {
+				input := tt.input[:completion.Start] + replacement
+				got = append(got, input)
+				kind, _, _ := strings.Cut(note, " ")
+				if kind == "comma" || kind == "close" {
+					closer := strings.TrimLeft(completion.Closer, `"'`)
+					if kind == "comma" {
+						input += closer
+					} else if !strings.HasSuffix(replacement, closer) {
+						input += closer[1:] // Finish the parents after closing just the innermost container.
+					}
+					reader := NewRelaxedReader(strings.NewReader(input))
+					reader.Wrap(tt.wrap)
+					var value any
+					if err := json.UnmarshalRead(reader, &value); err != nil {
+						t.Errorf("%s produces invalid JSON %q: %v", note, input, err)
+					}
+				}
+			}
+			slices.Sort(got)
+			want := slices.Sorted(slices.Values(tt.want))
+			if !slices.Equal(got, want) {
+				t.Fatalf("completions = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestCompletionPunctuationNotes(t *testing.T) {
+	type node struct {
+		Enabled bool     `json:"enabled"`
+		Items   []bool   `json:"items"`
+		Tags    []string `json:"tags"`
+		Server  struct {
+			Port int `json:"port"`
+		} `json:"server"`
+		Children map[string]node `json:"children"`
+	}
+	for _, tt := range []struct {
+		input string
+		wrap  byte
+		want  map[string]string
+	}{
+		{"{", 0, map[string]string{"}": "close /"}},
+		{"{enabled:true", 0, map[string]string{"true,": "comma /", "true}": "close /"}},
+		{"{enabled:true,", 0, map[string]string{"}": "close /"}},
+		{"{server:{port:0", 0, map[string]string{"0,": "comma /server/", "0}": "close /server/", "0}}": "close /"}},
+		{"{tags:[a", 0, map[string]string{"a,": "comma /tags/", "a]": "close /tags/", "a]}": "close /"}},
+		{"{items:[true", 0, map[string]string{"true,": "comma /items/", "true]": "close /items/", "true]}": "close /"}},
+		{"{items:[true,", 0, map[string]string{"]": "close /items/", "]}": "close /"}},
+		{"{children:{'a/b~c':{enabled:true", 0, map[string]string{
+			"true,": "comma /children/a~1b~0c/", "true}": "close /children/a~1b~0c/", "true}}}": "close /",
+		}},
+		{"{tags:['two words", 0, map[string]string{`"two words",`: "comma /tags/", `"two words"]`: "close /tags/", `"two words"]}`: "close /"}},
+		{"enabled:true", '{', map[string]string{"true,": "comma /"}},
+		{"items:[true", '{', map[string]string{"true,": "comma /items/", "true]": "close /items/"}},
+	} {
+		t.Run(tt.input, func(t *testing.T) {
+			reader := NewRelaxedReader(strings.NewReader(tt.input))
+			reader.Wrap(tt.wrap)
+			completion := MakeCompletion(reader)
+			completion.SuggestComma = true
+			results := map[string]string{}
+			completion.Complete(node{}, results)
+			got := map[string]string{}
+			for text, note := range results {
+				kind, _, _ := strings.Cut(note, " ")
+				if kind == "comma" || kind == "close" {
+					got[text] = note
+				}
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("punctuation notes = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -634,14 +816,20 @@ func TestCompletionCloserBoundaries(t *testing.T) {
 			completion.Complete(reflect.TypeFor[any](), completions)
 			var got []string
 			for replacement, note := range completions {
-				if note == "close" {
+				kind, _, _ := strings.Cut(note, " ")
+				if kind == "close" {
 					got = append(got, replacement)
 				}
 			}
 			var want []string
 			if tt.want != "" {
-				want = []string{tt.want}
+				want = []string{tt.want[:1]}
+				if len(tt.want) > 1 {
+					want = append(want, tt.want)
+				}
 			}
+			slices.Sort(got)
+			slices.Sort(want)
 			if !slices.Equal(got, want) {
 				t.Fatalf("closers = %q, want %q", got, want)
 			}
@@ -651,7 +839,7 @@ func TestCompletionCloserBoundaries(t *testing.T) {
 
 func FuzzMakeCompletion(f *testing.F) {
 	for _, seed := range []string{
-		``, `{a:[0 `, `{'a/b~c': ['partial`, `{"a":"\u12`, `[1 2e-`, `{a:1 a`, `[1 ?`,
+		``, "0", `{a:[0 `, `{'a/b~c': ['partial`, `{"a":"\u12`, `[1 2e-`, `{a:1 a`, `[1 ?`,
 		`{name:"x"en`, `{name:'x'/* done */en`, `{a:1 # comment`, `{a:1, /* unfinished`,
 		`{a:1 `, `{a   `, `[1e `, `[   `, `{a:[{b:1 `, `{a:['x\'`, `{a:1 a:2 `,
 		`\{a\:1`, `a\:\{b\:true`, `\[1\,\{a\:2`, `\{a\:\[\]`,
@@ -670,20 +858,35 @@ func FuzzMakeCompletion(f *testing.F) {
 			if got.Start < -1 || got.Start > len(input) {
 				t.Fatalf("wrap %q: invalid token offset %d for %q", wrap, got.Start, input)
 			}
-			completions := map[string]string{}
-			got.Complete(reflect.TypeFor[any](), completions)
-			for replacement, note := range completions {
-				if note != "close" {
-					continue
+			for _, suggestComma := range []bool{false, true} {
+				got.SuggestComma = suggestComma
+				completions := map[string]string{}
+				got.Complete(reflect.TypeFor[any](), completions)
+				if suggestComma && got.Start >= 0 && reader.inOffset == int64(len(input)) {
+					if len(completions) == 0 {
+						t.Fatalf("wrap %q: completion has no matches or input fallback for %q", wrap, input)
+					}
 				}
-				if got.Start != len(input) || replacement != got.Closer {
-					t.Fatalf("wrap %q: closer %q replaces active token at %d in %q", wrap, replacement, got.Start, input)
-				}
-				completed := append(bytes.Clone(input[:got.Start]), replacement...)
-				reader := NewRelaxedReader(bytes.NewReader(completed))
-				reader.Wrap(got.Wrap)
-				if err := json.UnmarshalRead(reader, new(jsontext.Value), jsontext.AllowDuplicateNames(true)); err != nil {
-					t.Fatalf("wrap %q: closer %q for %q is invalid: %v", wrap, replacement, input, err)
+				for replacement, note := range completions {
+					kind, _, _ := strings.Cut(note, " ")
+					if kind != "close" && kind != "comma" {
+						continue
+					}
+					if !suggestComma && (got.Start != len(input) || got.Closer == "" || replacement != got.Closer && replacement != got.Closer[:1]) {
+						t.Fatalf("wrap %q: closer %q replaces active token at %d in %q", wrap, replacement, got.Start, input)
+					}
+					completed := append(bytes.Clone(input[:got.Start]), replacement...)
+					closer := strings.TrimLeft(got.Closer, "\"'")
+					if kind == "comma" {
+						completed = append(completed, closer...)
+					} else if !strings.HasSuffix(replacement, closer) {
+						completed = append(completed, closer[1:]...)
+					}
+					reader := NewRelaxedReader(bytes.NewReader(completed))
+					reader.Wrap(got.Wrap)
+					if err := json.UnmarshalRead(reader, new(jsontext.Value), jsontext.AllowDuplicateNames(true)); err != nil {
+						t.Fatalf("wrap %q: %s %q for %q is invalid: %v", wrap, note, replacement, input, err)
+					}
 				}
 			}
 		}

@@ -8,7 +8,91 @@ import (
 	"strings"
 
 	"github.com/koct9i/sand/jsonr"
+	"github.com/urfave/cli/v3"
 )
+
+// RelaxedJSONConfig supplies decoder and completion options for a RelaxedJSONFlag.
+type RelaxedJSONConfig struct {
+	Options []json.Options `json:"-"`
+}
+
+// RelaxedJSONFlag decodes one relaxed JSON document into T. Each occurrence
+// replaces the previous value. Completion uses T's schema for key names and
+// valid closers, adding colons and commas when a choice is unambiguous.
+type RelaxedJSONFlag[T any] struct {
+	cli.FlagBase[T, RelaxedJSONConfig, relaxedJSONValue[T]]
+}
+
+var (
+	_ Flag                                          = (*RelaxedJSONFlag[struct{}])(nil)
+	_ Completor                                     = (*RelaxedJSONFlag[struct{}])(nil)
+	_ cli.ValueCreator[struct{}, RelaxedJSONConfig] = relaxedJSONValue[struct{}]{}
+	_ cli.Value                                     = (*relaxedJSONValue[struct{}])(nil)
+)
+
+// TakesValue reports true even for a JSON boolean, which needs an explicit value.
+func (*RelaxedJSONFlag[T]) TakesValue() bool { return true }
+
+// IsMultiValueFlag reports false: arrays and maps are part of one JSON document.
+func (*RelaxedJSONFlag[T]) IsMultiValueFlag() bool { return false }
+
+// TypeName identifies the complete JSON document expected by the flag in help.
+func (*RelaxedJSONFlag[T]) TypeName() string { return "json" }
+
+func (f *RelaxedJSONFlag[T]) String() string { return cli.FlagStringer(f) }
+
+func (f *RelaxedJSONFlag[T]) Complete(_ context.Context, c *Completion) {
+	completeRelaxedJSON[T](c, c.Input, 0, f.Config.Options, true)
+}
+
+// bashWordBreaks identifies punctuation that belongs to this flag's value.
+func (*RelaxedJSONFlag[T]) bashWordBreaks() string { return ":" }
+
+type relaxedJSONValue[T any] struct {
+	val     *T
+	options []json.Options
+}
+
+func (relaxedJSONValue[T]) Create(value T, dst *T, config RelaxedJSONConfig) cli.Value {
+	if dst == nil {
+		dst = new(T)
+	}
+	*dst = value
+	return &relaxedJSONValue[T]{val: dst, options: config.Options}
+}
+
+func (relaxedJSONValue[T]) ToString(value T) string {
+	encoded, err := jsonr.Marshal(value, json.Deterministic(true))
+	if err != nil {
+		return fmt.Sprintf("<invalid JSON: %v>", err)
+	}
+	return string(encoded)
+}
+
+func (v *relaxedJSONValue[T]) Set(input string) error {
+	var value T
+	if err := jsonr.Unmarshal([]byte(input), &value, v.options...); err != nil {
+		return fmt.Errorf("invalid relaxed JSON: %w", err)
+	}
+	*v.val = value
+	return nil
+}
+
+func (v *relaxedJSONValue[T]) String() string {
+	if v == nil || v.val == nil {
+		var zero T
+		return (relaxedJSONValue[T]{}).ToString(zero)
+	}
+	return v.ToString(*v.val)
+}
+
+func (v *relaxedJSONValue[T]) Get() any {
+	if v == nil || v.val == nil {
+		var zero T
+		return zero
+	}
+	return *v.val
+}
 
 // RelaxedJSONArguments parses successive arguments as lines of one relaxed JSON object.
 // Outer braces are optional. T describes the object; JSON field names and help
@@ -20,6 +104,8 @@ type RelaxedJSONArguments[T any] struct {
 	Destination *T             `json:"-"`
 	UsageText   string         `json:"usageText"`
 	Options     []json.Options `json:"-"`
+	// SuggestComma offers continuous JSON completion with commas and closers.
+	SuggestComma bool `json:"suggest_comma,omitempty"`
 
 	value *T
 }
@@ -79,11 +165,15 @@ func (a *RelaxedJSONArguments[T]) Complete(_ context.Context, c *Completion) {
 	if len(args) == 0 {
 		args = []string{c.Input}
 	}
+	completeRelaxedJSON[T](c, strings.Join(args, "\n"), '{', a.Options, a.SuggestComma)
+}
+
+func completeRelaxedJSON[T any](c *Completion, input string, wrap byte, options []json.Options, suggestComma bool) {
 	word := c.Input
-	input := strings.Join(args, "\n")
 	reader := jsonr.NewRelaxedReader(strings.NewReader(input))
-	reader.Wrap('{')
-	comp := jsonr.MakeCompletion(reader, a.Options...)
+	reader.Wrap(wrap)
+	comp := jsonr.MakeCompletion(reader, options...)
+	comp.SuggestComma = suggestComma
 	c.Debug("completion: JSON token=%q pointer=%q start=%d value=%t closer=%q\n", comp.Token, comp.Pointer, comp.Start, comp.Value, comp.Closer)
 	if comp.Start < 0 {
 		c.Debug("completion: skip JSON completion inside a comment\n")

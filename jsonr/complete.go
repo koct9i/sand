@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"io"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -33,8 +34,18 @@ type Completion struct {
 	Keys []string
 	// Wrap is the implicit outer container ('{' or '['), or zero when disabled.
 	Wrap byte
+	// SuggestComma offers key names and closing containers, adding colons or
+	// commas for an unambiguous choice. With no matches it preserves the input.
+	// It is disabled by default.
+	SuggestComma bool
 	// canClose reports whether the cursor is at a token boundary that permits Closer.
 	canClose bool
+	// canComma reports whether a token boundary follows a value without a comma.
+	canComma bool
+	// input is the source spelling replaced at Start; it is empty at a token boundary.
+	input string
+	// scalar is the kind of a complete scalar value at the cursor, or zero.
+	scalar jsontext.Kind
 	// finished marks a completed object or array at the cursor so the shell can finish the word.
 	finished bool
 	// colonPointer identifies a completed object name awaiting its colon after trivia.
@@ -60,6 +71,11 @@ type Completion struct {
 func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 	var c Completion
 	in.openWrap = true
+	in.capture = true
+	defer func() {
+		in.capture = false
+		in.source = nil
+	}()
 	d := jsontext.NewDecoder(in, append([]jsontext.Options{jsontext.AllowDuplicateNames(true)}, opts...)...)
 	var last jsontext.Kind
 	var text string
@@ -125,7 +141,6 @@ func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 		errors.Is(in.err, io.EOF) && !in.inComment && errors.Is(err, io.ErrUnexpectedEOF) {
 		c.colonPointer = string(path)
 	}
-	// Closing the innermost container completes the value in every parent.
 	// Only offer closers at a token boundary, so a value prefix such as "t"
 	// completes to "true" without competing with "t}". Objects need paired
 	// names and values before closing.
@@ -136,6 +151,7 @@ func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 		outer, _ := d.StackIndex(1)
 		c.canClose = c.canClose && outer == jsontext.Kind(c.Wrap)
 	}
+	c.canComma = c.canClose && count > 0 && in.last != ',' && (kind == '[' || kind == '{')
 	base := path
 	if count > 0 {
 		base = path.Parent()
@@ -160,6 +176,13 @@ func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 		c.Pointer = string(base.AppendToken(strconv.FormatInt(count, 10)))
 	default:
 		c.Value = count == 0 || active
+	}
+	if active && c.Value && errors.Is(in.err, io.EOF) &&
+		(errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
+		c.scalar = last
+	}
+	if c.Start == int(in.lastStart) {
+		c.input = string(in.source)
 	}
 	closing := make([]byte, 0, len(c.Closer)+depth)
 	closing = append(closing, c.Closer...)
@@ -190,14 +213,22 @@ func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 // Value selects between value suggestions and object names.
 // Field names respect JSON tags and embedded structs, exclude Keys, and include
 // a following colon. String-keyed maps suggest key placeholders or the entered
-// name followed by a colon. Struct fields use help tags as descriptions; other suggestions
-// use their JSON Pointer. A completed object or array returns an empty replacement
-// so shells can finish the current word, alongside any remaining outer closers.
+// name followed by a colon. Key and value suggestions combine the field help,
+// when present, and their JSON Pointer.
+// A completed object or array returns an empty replacement
+// so shells can finish the current word, alongside container closers.
 // After a completed object name and trailing trivia, only its missing colon is suggested.
-// Closing suggestions use "close" as the description and appear only at a token
-// boundary or after a completed container, never while completing a scalar or
-// string. MakeCompletion records whether closing is possible during its initial
-// parse; Complete does not parse the input again. Comments produce no suggestions.
+// Closing suggestions close the innermost container with "close" followed by its
+// JSON Pointer with a trailing slash. When multiple containers remain open, a
+// separate suggestion closes all of them with the note "close /". By default,
+// they appear only at a token boundary or after a completed container. MakeCompletion records
+// closing state during its initial parse; Complete does not parse the input again.
+// Comments produce no suggestions.
+// With SuggestComma enabled, keys omit colons while multiple choices remain;
+// a single key match also offers its colon. Complete values offer commas and
+// container closers. The original input is
+// used as a fallback when nothing matches. Commas are offered only inside objects
+// and arrays, never after an existing comma.
 func (c Completion) Complete(s any, completions map[string]string) {
 	if completions == nil || c.Start < 0 {
 		return
@@ -206,18 +237,90 @@ func (c Completion) Complete(s any, completions map[string]string) {
 		completions[":"] = c.colonPointer
 		return
 	}
-	if c.canClose && c.Closer != "" {
-		completions[c.Closer] = "close"
-	}
-	if c.finished {
-		completions[""] = ""
-		return
-	}
-	root := completionRoot(s)
-	if c.Value {
+
+	switch {
+	case c.finished:
+		if !c.SuggestComma {
+			completions[""] = ""
+		}
+	case c.Value:
+		root := completionRoot(s)
 		c.completeValue(root, completions)
-	} else if c.Pointer != "" {
-		c.completeFields(root, completions)
+		if c.SuggestComma && c.scalar != 0 && completionAcceptsScalar(completionAt(root, jsontext.Pointer(c.Pointer)), c.scalar) {
+			c.completeValueEnd(c.input, completions)
+		}
+	case c.Pointer != "":
+		c.completeFields(completionRoot(s), completions)
+	}
+
+	if c.canClose {
+		c.completeClosers("", completions)
+	}
+
+	if c.SuggestComma {
+		if c.canComma {
+			completions[","] = c.punctuationNote("comma")
+		}
+		if len(completions) == 0 {
+			completions[c.input] = ""
+		}
+	}
+}
+
+func (c Completion) completeValueEnd(value string, completions map[string]string) {
+	if c.Pointer != "" {
+		completions[value+","] = c.punctuationNote("comma")
+	}
+	c.completeClosers(value, completions)
+}
+
+func (c Completion) completeClosers(value string, completions map[string]string) {
+	// A replacement value includes or replaces any quote that was left open.
+	if closer := strings.TrimLeft(c.Closer, `"'`); closer != "" {
+		completions[value+closer[:1]] = c.punctuationNote("close")
+		if len(closer) > 1 {
+			completions[value+closer] = "close /"
+		}
+	}
+}
+
+func (c Completion) punctuationNote(kind string) string {
+	container := jsontext.Pointer(c.Pointer).Parent().AppendToken("")
+	return kind + " " + string(container)
+}
+
+// completionAcceptsScalar checks the schema's JSON kind without invoking custom unmarshaling.
+func completionAcceptsScalar(t reflect.Type, kind jsontext.Kind) bool {
+	if t == nil {
+		return false
+	}
+	if kind == 'n' {
+		switch t.Kind() {
+		case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Interface:
+			return true
+		default:
+			return false
+		}
+	}
+	t = completionType(t)
+	if reflect.PointerTo(t).Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) {
+		return kind == '"'
+	}
+	switch t.Kind() {
+	case reflect.Interface:
+		return t.NumMethod() == 0
+	case reflect.Bool:
+		return kind == 't' || kind == 'f'
+	case reflect.String:
+		return kind == '"'
+	case reflect.Array, reflect.Slice:
+		return t.Elem().Kind() == reflect.Uint8 && kind == '"'
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		return kind == '0'
+	default:
+		return false
 	}
 }
 
@@ -233,11 +336,13 @@ func (c Completion) completeFields(root reflect.Type, completions map[string]str
 	if t == nil {
 		return
 	}
+	var last string
 	suggest := func(name, note string) {
 		if !strings.HasPrefix(name, c.Token) || slices.Contains(c.Keys, name) {
 			return
 		}
 		if encoded, err := Marshal(name); err == nil {
+			last = string(encoded)
 			completions[string(encoded)+":"] = note
 		}
 	}
@@ -245,49 +350,65 @@ func (c Completion) completeFields(root reflect.Type, completions map[string]str
 	case reflect.Struct:
 		for name, field := range completionFields(t) {
 			if !field.ambiguous {
-				suggest(name, field.help)
+				note := strings.TrimSpace(field.help + " " + string(p.AppendToken(name)))
+				suggest(name, note)
 			}
 		}
 	case reflect.Map:
 		if t.Key().Kind() != reflect.String {
 			return
 		}
-		names := []string{c.Token}
+		keys := []string{c.Token}
 		if c.Token == "" {
-			names = []string{"_key_"}
+			keys = []string{"_key_"}
 		}
-		for _, name := range names {
+		for _, name := range keys {
 			suggest(name, string(p.AppendToken(name)))
 		}
+	}
+	if c.SuggestComma && len(completions) == 1 {
+		completions[last] = ""
 	}
 }
 
 func (c Completion) completeValue(root reflect.Type, completions map[string]string) {
-	t := completionAt(root, jsontext.Pointer(c.Pointer))
+	field := completionFieldAt(root, jsontext.Pointer(c.Pointer))
+	t := field.typ
 	if t == nil {
 		return
 	}
+	note := strings.TrimSpace(field.help + " " + c.Pointer)
+	values := completions
+	if c.SuggestComma {
+		values = map[string]string{}
+	}
+	valueType := t
 	nullable := t.Kind() == reflect.Pointer
 	t = completionType(t)
 	nullable = nullable || t.Kind() == reflect.Map || t.Kind() == reflect.Slice || t.Kind() == reflect.Interface
 	var candidates []string
+	stringValues := false
 	switch {
 	case reflect.PointerTo(t).Implements(reflect.TypeFor[encoding.TextUnmarshaler]()):
 		candidates = []string{`"`}
 	default:
 		switch t.Kind() {
 		case reflect.Struct:
-			candidates = []string{"{}"}
-			fields := map[string]string{}
-			Completion{}.completeFields(t, fields)
+			candidates = []string{"{"}
+			// The empty object's closer is another choice alongside its fields.
+			fields := map[string]string{"}": "close " + string(jsontext.Pointer(c.Pointer).AppendToken(""))}
+			Completion{
+				Pointer:      string(jsontext.Pointer(c.Pointer).AppendToken("")),
+				SuggestComma: c.SuggestComma,
+			}.completeFields(root, fields)
 			for name, help := range fields {
 				candidate := "{" + name
 				if strings.HasPrefix(candidate, c.Token) {
-					completions[candidate] = help
+					values[candidate] = help
 				}
 			}
 		case reflect.Map:
-			candidates = []string{"{}"}
+			candidates = []string{"{"}
 		case reflect.Array, reflect.Slice:
 			if t.Elem().Kind() == reflect.Uint8 {
 				if t.Kind() == reflect.Array && t.Len() != 0 {
@@ -301,6 +422,7 @@ func (c Completion) completeValue(root reflect.Type, completions map[string]stri
 		case reflect.Bool:
 			candidates = []string{jsontext.True.String(), jsontext.False.String()}
 		case reflect.String:
+			stringValues = true
 			if c.Token == "" {
 				candidates = []string{"", "_str_"}
 			} else {
@@ -316,7 +438,7 @@ func (c Completion) completeValue(root reflect.Type, completions map[string]stri
 			}
 		case reflect.Interface:
 			if t.NumMethod() == 0 {
-				candidates = []string{"{}", "[", jsontext.True.String(), jsontext.False.String(), `""`, "0"}
+				candidates = []string{"{", "[", jsontext.True.String(), jsontext.False.String(), `""`, "0"}
 			}
 		default:
 			return
@@ -327,7 +449,34 @@ func (c Completion) completeValue(root reflect.Type, completions map[string]stri
 	}
 	for _, candidate := range candidates {
 		if strings.HasPrefix(candidate, c.Token) {
-			completions[candidate] = c.Pointer
+			if c.SuggestComma && stringValues && c.Token == "" && c.scalar == 0 && (candidate == "" || candidate == "_str_") {
+				values[candidate] = note
+				continue // Offer an empty string prefix and a placeholder before completing a value.
+			}
+			if c.SuggestComma && candidate == "" && c.scalar == 0 {
+				continue // An empty prefix is a fallback, not a completed value.
+			}
+			if c.SuggestComma && c.scalar != 0 && candidate == c.Token && completionAcceptsScalar(valueType, c.scalar) {
+				candidate = c.input
+			} else if c.SuggestComma && stringValues && !(nullable && candidate == "null") {
+				encoded, err := Marshal(candidate)
+				if err != nil {
+					continue
+				}
+				candidate = string(encoded)
+			}
+			values[candidate] = note
+		}
+	}
+	if !c.SuggestComma {
+		return
+	}
+	maps.Copy(completions, values)
+	if len(values) == 1 && len(completions) == 1 {
+		for value := range values {
+			if jsontext.Value(value).IsValid() || stringValues && isBareString([]byte(value)) {
+				c.completeValueEnd(value, completions)
+			}
 		}
 	}
 }
@@ -340,34 +489,40 @@ func completionRoot(s any) reflect.Type {
 }
 
 func completionAt(t reflect.Type, pointer jsontext.Pointer) reflect.Type {
+	return completionFieldAt(t, pointer).typ
+}
+
+// completionFieldAt retains field help through map keys and array indices.
+func completionFieldAt(t reflect.Type, pointer jsontext.Pointer) completionField {
 	if !pointer.IsValid() {
-		return nil
+		return completionField{}
 	}
+	field := completionField{typ: t}
 	for name := range pointer.Tokens() {
-		t = completionType(t)
+		t = completionType(field.typ)
 		if t == nil {
-			return nil
+			return completionField{}
 		}
 		switch t.Kind() {
 		case reflect.Struct:
-			field, ok := completionFields(t)[name]
-			if !ok || field.ambiguous {
-				return nil
+			next, ok := completionFields(t)[name]
+			if !ok || next.ambiguous {
+				return completionField{}
 			}
-			t = field.typ
+			field = next
 		case reflect.Array, reflect.Slice:
 			i, err := strconv.ParseUint(name, 10, 64)
 			if err != nil || strconv.FormatUint(i, 10) != name || t.Kind() == reflect.Array && i >= uint64(t.Len()) {
-				return nil
+				return completionField{}
 			}
-			t = t.Elem()
+			field.typ = t.Elem()
 		case reflect.Map:
-			t = t.Elem()
+			field.typ = t.Elem()
 		default:
-			return nil
+			return completionField{}
 		}
 	}
-	return t
+	return field
 }
 
 func completionType(t reflect.Type) reflect.Type {

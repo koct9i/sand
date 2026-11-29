@@ -103,7 +103,7 @@ unexported fields, and follows pointers into nested structs, arrays, slices, and
 map values. Results map complete relaxed JSON field names to descriptions;
 quoted names stay quoted, and field names include a following colon. For example,
 a field tagged `json:"name" help:"Service name"` produces
-`map["name:"] = "Service name"`. Comments produce no suggestions. Create the
+`map["name:"] = "Service name /name"`. Comments produce no suggestions. Create the
 completion with `MakeCompletion(reader)`.
 
 String-keyed maps suggest `_key_:` for an empty key prefix, or the
@@ -111,22 +111,45 @@ entered key followed by `:`. Existing keys are omitted and notes show each key's
 JSON Pointer. This keeps closing an empty map from being its only suggestion.
 
 After a completed object or array, `Complete` returns an empty replacement so
-the shell can finish the current word, alongside any remaining outer closers.
-It suggests remaining closing containers with the description `close` at a new
+the shell can finish the current word, alongside container closers.
+It suggests closing the innermost container with a note such as `close /server/` at a new
 token position or after another closing container. Active scalar and string
 prefixes receive value suggestions only: `{enabled:t` suggests `true`, while
 `{enabled:true ` can suggest `}`. The initial parse records whether the innermost
-container can close, allowing all outer containers to close without parsing the
-input again or requiring it to match the suggested Go type.
+container can close, without parsing the input again or requiring it to match the
+suggested Go type. When multiple containers are open, a separate suggestion closes
+all of them with the note `close /`.
 Optional `jsontext.Options` arguments to `MakeCompletion` configure parsing;
 duplicate names are allowed by default for completion.
 
-At value positions, `Complete` follows the full JSON Pointer and suggests `{}`
+Set `completion.SuggestComma = true` before calling `Complete` for continuous
+completion. At a new key position, matching key names omit their colons and the
+closing container is another choice. A single matching key with no other choices
+appears with and without its colon: `{ch` offers `children` and `children:` when
+that is the only matching field. Multiple value choices are
+offered without punctuation variants: `{enabled:` offers only `true` and `false`.
+A single complete value also offers commas and closers: `{enabled:true` offers
+`true`, `true,`, and `true}` as replacements at `Start`.
+Comma and closer notes identify the containing object or array, with a trailing
+slash. For example, `server:{port:0` uses `comma /server/` and `close /server/`,
+while `tags:[a` uses `/tags/` for both. Key and value notes use the full field or
+element pointer, such as `/server/port` or `/tags/0`.
+The current input is a fallback only when there are no
+matches. Empty string value prefixes offer an empty replacement and `_str_`,
+without comma or closer variants for the placeholder. Quoted complete values
+retain their source spelling, including escapes.
+Existing commas, incomplete numbers, and completed root documents do not receive
+another comma. This mode is disabled by default.
+
+At value positions, `Complete` follows the full JSON Pointer and suggests `{`
 for structs and maps, `{field:` for struct fields, `[` for arrays and slices,
 `true` and `false` for booleans, and `0` for numbers.
-Struct fields use `help` tags as descriptions; other suggestions use
-the JSON Pointer. Empty value prefixes offer an empty replacement alongside
-`_str_` for strings or `0` for numbers. Nonempty string and number prefixes offer
+Struct values also offer `{}` with a closer note such as `close /server/`.
+Key and value notes prepend the field's `help` tag to its JSON Pointer, for example
+`Enable the service /enabled`. Fields without help use only the pointer; array
+elements and map entries retain their containing field's help. Empty value prefixes
+offer an empty replacement alongside `_str_` for strings or `0` for numbers.
+Nonempty string and number prefixes offer
 themselves, preventing unrelated shell completions.
 Pointers, maps, slices, and interfaces also offer `null`; empty interfaces offer
 every JSON value kind. Byte slices use `""` for their base64 string representation,

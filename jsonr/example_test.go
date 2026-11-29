@@ -69,7 +69,7 @@ func ExampleCompletion_Complete_fields() {
 	completion := jsonr.MakeCompletion(jsonr.NewRelaxedReader(strings.NewReader(`{na`)))
 	completion.Complete(config{}, completions)
 	fmt.Println(completions)
-	// Output: map[name::Service name]
+	// Output: map[name::Service name /name]
 }
 
 func ExampleCompletion_Complete_values() {

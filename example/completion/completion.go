@@ -20,6 +20,7 @@ const (
 
 // NewCommand demonstrates suggestions and completion callbacks for flags and positional arguments.
 func NewCommand() *cli.Command {
+	var config serviceConfig
 	return &cli.Command{
 		Name:  "completion",
 		Usage: "try flag and argument completion",
@@ -29,6 +30,7 @@ Examples:
   sand example completion --format json --port 8081 --size 2MiB --tag blue,red
   sand example completion --enabled=true --color=false --delay 5s
   sand example completion --fields=id,name
+  sand example completion --config='{name:demo,enabled:true}'
   sand example completion arguments staging 3 api worker
   sand example completion json name:demo 'server:{host:localhost port:8080}'
   sand example completion json 'children:{api:{children:{worker:{enabled:true}}}}'`,
@@ -74,6 +76,10 @@ Examples:
 				Name: "tag", Usage: "Repeat the flag or complete a comma-separated list",
 				Completion: commaSeparated(map[string]string{"blue": "Blue tag", "green": "Green tag", "red": "Red tag"}),
 			},
+			&cli.RelaxedJSONFlag[serviceConfig]{
+				Name: "config", Usage: "Service configuration as relaxed `JSON`", Destination: &config,
+				Config: cli.RelaxedJSONConfig{Options: []json.Options{json.RejectUnknownMembers(true)}},
+			},
 			&struct {
 				cli.StringFlag
 				cli.ValueOptional
@@ -87,7 +93,7 @@ Examples:
 			if fields == "true" {
 				fields = defaultFields
 			}
-			return writeJSON(command.Writer, map[string]any{
+			values := map[string]any{
 				"format":  command.String("format"),
 				"port":    command.Int("port"),
 				"enabled": command.Bool("enabled"),
@@ -97,7 +103,11 @@ Examples:
 				"ratio":   command.Float64("ratio"),
 				"tags":    command.StringSlice("tag"),
 				"fields":  fields,
-			})
+			}
+			if command.IsSet("config") {
+				values["config"] = config
+			}
+			return writeJSON(command.Writer, values)
 		},
 		Commands: []*cli.Command{argumentsCommand(), jsonCommand()},
 	}

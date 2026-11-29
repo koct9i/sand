@@ -167,6 +167,9 @@ type RelaxedReader struct {
 	inOffset  int64
 	outOffset int64
 	inComment bool
+	// Completion captures the current token's source spelling, including quotes.
+	capture bool
+	source  []byte
 }
 
 func NewRelaxedReader(in io.Reader) *RelaxedReader {
@@ -257,6 +260,9 @@ func (r *RelaxedReader) readByte() (byte, error) {
 	b, err := r.in.ReadByte()
 	if err == nil {
 		r.inOffset++
+		if r.capture {
+			r.source = append(r.source, b)
+		}
 	}
 	return b, err
 }
@@ -281,6 +287,9 @@ func (r *RelaxedReader) fill() error {
 	}
 	startShift := r.outOffset - r.inOffset
 	r.lastStart = r.inOffset
+	if r.capture {
+		r.source = r.source[:0]
+	}
 	b, err := r.readByte()
 	if err != nil {
 		return err

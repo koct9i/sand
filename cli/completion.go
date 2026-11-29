@@ -158,7 +158,8 @@ func (s *Completion) Suggest(text, note string) {
 //nolint:goprintffuncname // Preserve the public callback API.
 func (s *Completion) Debug(format string, a ...any) {
 	if s.DebugWriter != nil {
-		_, _ = fmt.Fprintf(s.DebugWriter, format, a...) //nolint:errcheck // Diagnostics must not interrupt completion.
+		//nolint:errcheck // Diagnostics must not interrupt completion.
+		_, _ = fmt.Fprintf(s.DebugWriter, format, a...)
 	}
 }
 
@@ -170,13 +171,6 @@ func (s *Completion) Reply(w io.Writer) error {
 	s.Debug("completion: reply shell=%q candidates=%d add_prefix=%q cut_prefix=%q\n", s.Shell, len(s.Output), s.AddPrefix, s.CutPrefix)
 
 	buffer := bufio.NewWriter(w)
-	edit := func(value string) (string, bool) {
-		text, ok := strings.CutPrefix(s.AddPrefix+value, s.CutPrefix)
-		if ok && s.Shell == shellBash {
-			text = escapeBashCompletion(text)
-		}
-		return text, ok
-	}
 
 	// FIXME: Deduplicate Bash replacement texts before counting and adding notes.
 	// Duplicate "true" suggestions with different notes can make Readline insert
@@ -184,7 +178,7 @@ func (s *Completion) Reply(w io.Writer) error {
 	width, count := 0, 0
 	if s.Shell == shellBash {
 		for _, value := range s.Output {
-			if suggest, ok := edit(value.Text); ok {
+			if suggest, ok := s.formatReply(value.Text); ok {
 				width = max(width, len(suggest))
 				count++
 			}
@@ -192,7 +186,7 @@ func (s *Completion) Reply(w io.Writer) error {
 	}
 
 	for _, value := range s.Output {
-		text, ok := edit(value.Text)
+		text, ok := s.formatReply(value.Text)
 		if !ok {
 			s.Debug("completion: skip text=%q: does not match cut_prefix=%q\n", value.Text, s.CutPrefix)
 			continue
@@ -225,15 +219,30 @@ func (s *Completion) Reply(w io.Writer) error {
 	return nil
 }
 
-// escapeBashCompletion protects unquoted shell metacharacters in completion text.
-// Fish and Zsh quote candidates when inserting them; Bash inserts our text verbatim.
-func escapeBashCompletion(text string) string {
+// formatReply applies the replacement prefixes and adjusts escapes outside strings.
+// Bash inserts replies verbatim, so protect unquoted shell metacharacters.
+// Fish and Zsh quote on insertion, so remove copied JSON punctuation escapes.
+// Zsh's _describe encoding is applied separately in Reply.
+func (s *Completion) formatReply(text string) (string, bool) {
+	text, ok := strings.CutPrefix(s.AddPrefix+text, s.CutPrefix)
+	if !ok {
+		return text, false
+	}
+	if s.Shell != shellBash && s.Shell != shellFish && s.Shell != shellZsh {
+		return text, true
+	}
+	bash := s.Shell == shellBash
 	var out strings.Builder
 	var quote byte
 	start := 0
 	for i := 0; i < len(text); i++ {
 		switch c := text[i]; {
-		case c == '\\' && quote != '\'':
+		case c == '\\' && (quote != '\'' || !bash):
+			// Bash single quotes are literal; relaxed JSON single quotes allow escapes.
+			if !bash && quote == 0 && i+1 < len(text) && strings.ContainsRune("{}[]:,", rune(text[i+1])) {
+				out.WriteString(text[start:i])
+				start = i + 1 // Omit the copied escape; the shell will add its own.
+			}
 			i++ // Keep an existing escape and its following byte together.
 		case quote != 0:
 			if c == quote {
@@ -241,18 +250,18 @@ func escapeBashCompletion(text string) string {
 			}
 		case c == '\'' || c == '"':
 			quote = c
-		case strings.ContainsRune(" \t<>()&;|{*?[$`!#~", rune(c)):
+		case bash && strings.ContainsRune(" \t<>()&;|{}*?[$`!#~", rune(c)):
 			out.WriteString(text[start:i])
 			out.WriteByte('\\')
 			out.WriteByte(c)
 			start = i + 1
 		}
 	}
-	if start == 0 {
-		return text
+	if start != 0 {
+		out.WriteString(text[start:])
+		text = out.String()
 	}
-	out.WriteString(text[start:])
-	return out.String()
+	return text, true
 }
 
 func completeFlagNames(_ context.Context, completion *Completion) {
@@ -350,7 +359,9 @@ func (s *Completion) flagsEnabled() bool {
 func (s *Completion) parseWords() {
 	// FIXME: Honor Command.DefaultCommand when resolving flags and arguments, or
 	// document that completion does not support the normal parser's default routing.
-	for _, word := range s.Words[:len(s.Words)-1] {
+	//nolint:intrange // Rejoining flag values changes the slice length during iteration.
+	for index := 0; index < len(s.Words)-1; index++ {
+		word := s.Words[index]
 		s.Debug("completion: parse word=%q\n", word)
 		if s.Pending != nil {
 			// A required flag value takes precedence over delimiters and subcommands.
@@ -368,6 +379,16 @@ func (s *Completion) parseWords() {
 			if isFlagWord(word) {
 				// Ignore unknown flags so incomplete input can still reach a handler.
 				flag, _, hasValue := s.flag(word)
+				if f, ok := flag.(interface{ bashWordBreaks() string }); ok {
+					start := index
+					if !hasValue {
+						start++
+					}
+					s.joinBashFlagValue(start, f.bashWordBreaks())
+					if index == len(s.Words)-1 {
+						break // Rejoined inline flag value is now the word at the cursor.
+					}
+				}
 				s.Debug("completion: flag word=%q known=%t inline_value=%t\n", word, flag != nil, hasValue)
 				if flag != nil && flagTakesValue(flag) && !hasValue {
 					s.Pending = flag
@@ -431,6 +452,35 @@ func (s *Completion) parseWords() {
 		s.Complete = completeCommands
 		s.Debug("completion: handler=commands input=%q\n", s.Input)
 	}
+}
+
+// joinBashFlagValue restores punctuation-split JSON values without joining the
+// next shell argument. CutPrefix preserves the text outside Bash's replacement span.
+func (s *Completion) joinBashFlagValue(start int, breaks string) {
+	if s.Shell != shellBash || start >= len(s.Words) {
+		return
+	}
+	isBreak := func(word string) bool { return word != "" && strings.Trim(word, breaks) == "" }
+	end := start
+	for end+1 < len(s.Words) && isBreak(s.Words[end+1]) {
+		end++
+		if end+1 < len(s.Words) {
+			end++
+		}
+	}
+	if end == start {
+		return
+	}
+	joined := strings.Join(s.Words[start:end+1], "")
+	if end == len(s.Words)-1 {
+		s.Input = joined
+		s.CutPrefix = strings.Join(s.Words[start:end], "")
+		if isBreak(s.Words[end]) {
+			s.CutPrefix += s.Words[end]
+		}
+	}
+	s.Words = slices.Replace(s.Words, start, end+1, joined)
+	s.Debug("completion: rejoined Bash flag value=%q cut_prefix=%q\n", joined, s.CutPrefix)
 }
 
 // isFlagWord checks the first rune after '-' so negative numbers remain positional.

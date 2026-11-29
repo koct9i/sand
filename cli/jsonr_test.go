@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,86 +110,86 @@ func TestJSONRArgsCompletion(t *testing.T) {
 		want map[string]string
 	}{
 		{[]string{""}, map[string]string{
-			"name:":          "Service name",
-			"enabled:":       "Enable service",
-			"server:":        "Server settings",
-			"servers:":       "",
-			"byName:":        "",
-			"\"two words\":": "Quoted field",
+			"name:":          "Service name /name",
+			"enabled:":       "Enable service /enabled",
+			"server:":        "Server settings /server",
+			"servers:":       "/servers",
+			"byName:":        "/byName",
+			"\"two words\":": "Quoted field /two words",
 		}},
-		{[]string{"na"}, map[string]string{"name:": "Service name"}},
-		{[]string{"name"}, map[string]string{"name:": "Service name"}},
+		{[]string{"na"}, map[string]string{"name:": "Service name /name"}},
+		{[]string{"name"}, map[string]string{"name:": "Service name /name"}},
 		{[]string{"name:demo", "na"}, map[string]string{}},
 		{[]string{"name:demo", "name"}, map[string]string{}},
 		{[]string{`"name":demo`, "na"}, map[string]string{}},
 		{[]string{`"\u006eame":demo`, "na"}, map[string]string{}},
 		{[]string{"'two words':demo", "'two w"}, map[string]string{}},
-		{[]string{"name:demo /* enabled:true */", "en"}, map[string]string{"enabled:": "Enable service"}},
-		{[]string{"server:{}", "ser"}, map[string]string{"servers:": ""}},
+		{[]string{"name:demo /* enabled:true */", "en"}, map[string]string{"enabled:": "Enable service /enabled"}},
+		{[]string{"server:{}", "ser"}, map[string]string{"servers:": "/servers"}},
 		{[]string{"server:{host:a}"}, map[string]string{"server:{host:a}": ""}},
 		{[]string{"server:", "{host:a}"}, map[string]string{"{host:a}": ""}},
 		{[]string{"server", ":", "{host", ":", "a}"}, map[string]string{"a}": ""}},
-		{[]string{"server:", "{host:a}", "na"}, map[string]string{"name:": "Service name"}},
+		{[]string{"server:", "{host:a}", "na"}, map[string]string{"name:": "Service name /name"}},
 		{[]string{"servers:[]"}, map[string]string{"servers:[]": ""}},
 		{[]string{"servers:", "[]"}, map[string]string{"[]": ""}},
 		{[]string{"servers", ":", "[]"}, map[string]string{"[]": ""}},
-		{[]string{"servers:", "[]", "na"}, map[string]string{"name:": "Service name"}},
-		{[]string{"server:{ports:[1 2]"}, map[string]string{"server:{ports:[1 2]": "", "server:{ports:[1 2]}": "close"}},
-		{[]string{"{na"}, map[string]string{"{name:": "Service name"}},
-		{[]string{"byName:"}, map[string]string{"byName:{}": "/byName", "byName:null": "/byName"}},
-		{[]string{"byName:", ""}, map[string]string{"{}": "/byName", "null": "/byName"}},
-		{[]string{"{byName:"}, map[string]string{"{byName:{}": "/byName", "{byName:null": "/byName"}},
-		{[]string{"byName: /* done */"}, map[string]string{"byName: /* done */{}": "/byName", "byName: /* done */null": "/byName"}},
+		{[]string{"servers:", "[]", "na"}, map[string]string{"name:": "Service name /name"}},
+		{[]string{"server:{ports:[1 2]"}, map[string]string{"server:{ports:[1 2]": "", "server:{ports:[1 2]}": "close /server/"}},
+		{[]string{"{na"}, map[string]string{"{name:": "Service name /name"}},
+		{[]string{"byName:"}, map[string]string{"byName:{": "/byName", "byName:null": "/byName"}},
+		{[]string{"byName:", ""}, map[string]string{"{": "/byName", "null": "/byName"}},
+		{[]string{"{byName:"}, map[string]string{"{byName:{": "/byName", "{byName:null": "/byName"}},
+		{[]string{"byName: /* done */"}, map[string]string{"byName: /* done */{": "/byName", "byName: /* done */null": "/byName"}},
 		{[]string{"byName:n"}, map[string]string{"byName:null": "/byName"}},
-		{[]string{"byName:{primary:"}, map[string]string{"byName:{primary:{}": "/byName/primary", "byName:{primary:{host:": "Server host", "byName:{primary:{ports:": "Listening ports"}},
-		{[]string{"byName:{'':"}, map[string]string{"byName:{'':{}": "/byName/", "byName:{'':{host:": "Server host", "byName:{'':{ports:": "Listening ports"}},
-		{[]string{"byName:{"}, map[string]string{"byName:{_key_:": "/byName/_key_", "byName:{}": "close"}},
+		{[]string{"byName:{primary:"}, map[string]string{"byName:{primary:{": "/byName/primary", "byName:{primary:{}": "close /byName/primary/", "byName:{primary:{host:": "Server host /byName/primary/host", "byName:{primary:{ports:": "Listening ports /byName/primary/ports"}},
+		{[]string{"byName:{'':"}, map[string]string{"byName:{'':{": "/byName/", "byName:{'':{}": "close /byName//", "byName:{'':{host:": "Server host /byName//host", "byName:{'':{ports:": "Listening ports /byName//ports"}},
+		{[]string{"byName:{"}, map[string]string{"byName:{_key_:": "/byName/_key_", "byName:{}": "close /byName/"}},
 		{[]string{"byName:{primary"}, map[string]string{"byName:{primary:": "/byName/primary"}},
 		{[]string{"byName:", `\{a`, ""}, map[string]string{":": "/byName/a"}},
 		{[]string{"byName", ":", `\{a`, ""}, map[string]string{":": "/byName/a"}},
 		{[]string{"byName:{'two words'", ""}, map[string]string{":": "/byName/two words"}},
 		{[]string{"byName:{a "}, map[string]string{"byName:{a :": "/byName/a"}},
-		{[]string{"server:"}, map[string]string{"server:{}": "/server", "server:{host:": "Server host", "server:{ports:": "Listening ports"}},
-		{[]string{"server:", ""}, map[string]string{"{}": "/server", "{host:": "Server host", "{ports:": "Listening ports"}},
+		{[]string{"server:"}, map[string]string{"server:{": "Server settings /server", "server:{}": "close /server/", "server:{host:": "Server host /server/host", "server:{ports:": "Listening ports /server/ports"}},
+		{[]string{"server:", ""}, map[string]string{"{": "Server settings /server", "{}": "close /server/", "{host:": "Server host /server/host", "{ports:": "Listening ports /server/ports"}},
 		{[]string{"servers:"}, map[string]string{"servers:[": "/servers", "servers:null": "/servers"}},
-		{[]string{"servers:["}, map[string]string{"servers:[{}": "/servers/0", "servers:[{host:": "Server host", "servers:[{ports:": "Listening ports", "servers:[]": "close"}},
-		{[]string{"server:{ports:"}, map[string]string{"server:{ports:[": "/server/ports", "server:{ports:null": "/server/ports"}},
-		{[]string{"server:{ports:["}, map[string]string{"server:{ports:[": "/server/ports/0", "server:{ports:[0": "/server/ports/0", "server:{ports:[]}": "close"}},
-		{[]string{"enabled:"}, map[string]string{"enabled:true": "/enabled", "enabled:false": "/enabled"}},
-		{[]string{"enabled:t"}, map[string]string{"enabled:true": "/enabled"}},
-		{[]string{"enabled:f"}, map[string]string{"enabled:false": "/enabled"}},
-		{[]string{"name:"}, map[string]string{"name:": "/name", "name:_str_": "/name"}},
-		{[]string{"name:hello"}, map[string]string{"name:hello": "/name"}},
-		{[]string{"name:", "hello"}, map[string]string{"hello": "/name"}},
-		{[]string{"name:example en"}, map[string]string{"name:example enabled:": "Enable service"}},
-		{[]string{`name:"x"en`}, map[string]string{`name:"x"enabled:`: "Enable service"}},
-		{[]string{`name:'x'en`}, map[string]string{`name:'x'enabled:`: "Enable service"}},
-		{[]string{`name:'x'/* done */en`}, map[string]string{`name:'x'/* done */enabled:`: "Enable service"}},
-		{[]string{"server:{ho"}, map[string]string{"server:{host:": "Server host"}},
-		{[]string{`server\:\{ho`}, map[string]string{`server\:\{host:`: "Server host"}},
-		{[]string{"server", ":", `\{ho`}, map[string]string{`\{host:`: "Server host"}},
-		{[]string{`enabled\:`}, map[string]string{`enabled\:true`: "/enabled", `enabled\:false`: "/enabled"}},
-		{[]string{`server\:\{host\:a`}, map[string]string{`server\:\{host\:a`: "/server/host"}},
+		{[]string{"servers:["}, map[string]string{"servers:[{": "/servers/0", "servers:[{}": "close /servers/0/", "servers:[{host:": "Server host /servers/0/host", "servers:[{ports:": "Listening ports /servers/0/ports", "servers:[]": "close /servers/"}},
+		{[]string{"server:{ports:"}, map[string]string{"server:{ports:[": "Listening ports /server/ports", "server:{ports:null": "Listening ports /server/ports"}},
+		{[]string{"server:{ports:["}, map[string]string{"server:{ports:[": "Listening ports /server/ports/0", "server:{ports:[0": "Listening ports /server/ports/0", "server:{ports:[]": "close /server/ports/", "server:{ports:[]}": "close /"}},
+		{[]string{"enabled:"}, map[string]string{"enabled:true": "Enable service /enabled", "enabled:false": "Enable service /enabled"}},
+		{[]string{"enabled:t"}, map[string]string{"enabled:true": "Enable service /enabled"}},
+		{[]string{"enabled:f"}, map[string]string{"enabled:false": "Enable service /enabled"}},
+		{[]string{"name:"}, map[string]string{"name:": "Service name /name", "name:_str_": "Service name /name"}},
+		{[]string{"name:hello"}, map[string]string{"name:hello": "Service name /name"}},
+		{[]string{"name:", "hello"}, map[string]string{"hello": "Service name /name"}},
+		{[]string{"name:example en"}, map[string]string{"name:example enabled:": "Enable service /enabled"}},
+		{[]string{`name:"x"en`}, map[string]string{`name:"x"enabled:`: "Enable service /enabled"}},
+		{[]string{`name:'x'en`}, map[string]string{`name:'x'enabled:`: "Enable service /enabled"}},
+		{[]string{`name:'x'/* done */en`}, map[string]string{`name:'x'/* done */enabled:`: "Enable service /enabled"}},
+		{[]string{"server:{ho"}, map[string]string{"server:{host:": "Server host /server/host"}},
+		{[]string{`server\:\{ho`}, map[string]string{`server\:\{host:`: "Server host /server/host"}},
+		{[]string{"server", ":", `\{ho`}, map[string]string{`\{host:`: "Server host /server/host"}},
+		{[]string{`enabled\:`}, map[string]string{`enabled\:true`: "Enable service /enabled", `enabled\:false`: "Enable service /enabled"}},
+		{[]string{`server\:\{host\:a`}, map[string]string{`server\:\{host\:a`: "Server host /server/host"}},
 		{[]string{`servers\:\[\]`}, map[string]string{`servers\:\[\]`: ""}},
-		{[]string{"server:{", "ho"}, map[string]string{"host:": "Server host"}},
+		{[]string{"server:{", "ho"}, map[string]string{"host:": "Server host /server/host"}},
 		{[]string{"server:{host:localhost", "ho"}, map[string]string{}},
-		{[]string{"server:{host:localhost", ""}, map[string]string{"ports:": "Listening ports", "}": "close"}},
-		{[]string{"/* { */ {server:{host:localhost", ""}, map[string]string{"ports:": "Listening ports", "}}": "close"}},
-		{[]string{"/* { */ server:{host:localhost", ""}, map[string]string{"ports:": "Listening ports", "}": "close"}},
-		{[]string{"server:{host:ports", "po"}, map[string]string{"ports:": "Listening ports"}},
-		{[]string{"server:{host:localhost ports:[]", ""}, map[string]string{"}": "close"}},
-		{[]string{"server:{host:first}", "server:{ho"}, map[string]string{"server:{host:": "Server host"}},
-		{[]string{"servers:[{", "ho"}, map[string]string{"host:": "Server host"}},
+		{[]string{"server:{host:localhost", ""}, map[string]string{"ports:": "Listening ports /server/ports", "}": "close /server/"}},
+		{[]string{"/* { */ {server:{host:localhost", ""}, map[string]string{"ports:": "Listening ports /server/ports", "}": "close /server/", "}}": "close /"}},
+		{[]string{"/* { */ server:{host:localhost", ""}, map[string]string{"ports:": "Listening ports /server/ports", "}": "close /server/"}},
+		{[]string{"server:{host:ports", "po"}, map[string]string{"ports:": "Listening ports /server/ports"}},
+		{[]string{"server:{host:localhost ports:[]", ""}, map[string]string{"}": "close /server/"}},
+		{[]string{"server:{host:first}", "server:{ho"}, map[string]string{"server:{host:": "Server host /server/host"}},
+		{[]string{"servers:[{", "ho"}, map[string]string{"host:": "Server host /servers/0/host"}},
 		{[]string{"servers:[{host:first", "ho"}, map[string]string{}},
-		{[]string{"servers:[{host:first}", "{ho"}, map[string]string{"{host:": "Server host"}},
-		{[]string{"servers:[{host:first}]", "ser"}, map[string]string{"server:": "Server settings"}},
-		{[]string{"byName:{primary:{ho"}, map[string]string{"byName:{primary:{host:": "Server host"}},
-		{[]string{"server:{\"\\u0068o"}, map[string]string{"server:{host:": "Server host"}},
-		{[]string{"'two w"}, map[string]string{"\"two words\":": "Quoted field"}},
-		{[]string{"/* comment */ na"}, map[string]string{"/* comment */ name:": "Service name"}},
-		{[]string{"name:example # comment", "en"}, map[string]string{"enabled:": "Enable service"}},
-		{[]string{"server:{host:localhost"}, map[string]string{"server:{host:localhost": "/server/host"}},
-		{[]string{"name:'hel"}, map[string]string{"name:hel": "/name"}},
+		{[]string{"servers:[{host:first}", "{ho"}, map[string]string{"{host:": "Server host /servers/1/host"}},
+		{[]string{"servers:[{host:first}]", "ser"}, map[string]string{"server:": "Server settings /server"}},
+		{[]string{"byName:{primary:{ho"}, map[string]string{"byName:{primary:{host:": "Server host /byName/primary/host"}},
+		{[]string{"server:{\"\\u0068o"}, map[string]string{"server:{host:": "Server host /server/host"}},
+		{[]string{"'two w"}, map[string]string{"\"two words\":": "Quoted field /two words"}},
+		{[]string{"/* comment */ na"}, map[string]string{"/* comment */ name:": "Service name /name"}},
+		{[]string{"name:example # comment", "en"}, map[string]string{"enabled:": "Enable service /enabled"}},
+		{[]string{"server:{host:localhost"}, map[string]string{"server:{host:localhost": "Server host /server/host"}},
+		{[]string{"name:'hel"}, map[string]string{"name:hel": "Service name /name"}},
 		{[]string{"# comment"}, map[string]string{}},
 		{[]string{"// comment"}, map[string]string{}},
 		{[]string{"name:example # comment"}, map[string]string{}},
@@ -230,7 +231,7 @@ func TestJSONRBoolCompletionBoundary(t *testing.T) {
 		}{
 			{[]string{"{value:t"}, map[string]string{"{value:true": "/value"}},
 			{[]string{"{value:true"}, map[string]string{"{value:true": "/value"}},
-			{[]string{"{value:true", ""}, map[string]string{"}": "close"}},
+			{[]string{"{value:true", ""}, map[string]string{"}": "close /"}},
 		} {
 			t.Run(shell+"/"+strings.Join(tt.words, " "), func(t *testing.T) {
 				completion := cli.MakeCompletion(t.Context(), root, shell, tt.words, nil)
@@ -242,6 +243,56 @@ func TestJSONRBoolCompletionBoundary(t *testing.T) {
 					t.Fatalf("Complete = %v, want %v", completion.Output, tt.want)
 				}
 			})
+		}
+	}
+}
+
+func TestJSONRArgsSuggestComma(t *testing.T) {
+	type config struct {
+		ABC string `json:"abc"`
+		Def bool   `json:"def"`
+	}
+	for _, enabled := range []bool{false, true} {
+		root := &cli.Command{
+			Name: "configure",
+			Arguments: []cli.Argument{&cli.RelaxedJSONArguments[config]{
+				Name: "config", SuggestComma: enabled,
+			}},
+		}
+		for _, shell := range []string{"bash", "fish", "zsh"} {
+			for _, tt := range []struct {
+				words      []string
+				base       []string
+				continuous []string
+			}{
+				{[]string{"{"}, []string{"{abc:", "{def:", "{}"}, []string{"{abc:", "{def:", "{}"}},
+				{[]string{"{a"}, []string{"{abc:"}, []string{"{abc", "{abc:"}},
+				{[]string{"{abc"}, []string{"{abc:"}, []string{"{abc", "{abc:"}},
+				{[]string{"{abc:"}, []string{"{abc:", "{abc:_str_"}, []string{"{abc:", "{abc:_str_"}},
+				{[]string{"{abc:x"}, []string{"{abc:x"}, []string{"{abc:x", "{abc:x,", "{abc:x}"}},
+				{[]string{"{abc:x,"}, []string{"{abc:x,def:", "{abc:x,}"}, []string{"{abc:x,def", "{abc:x,def:", "{abc:x,}"}},
+				{[]string{"{abc:x,", "de"}, []string{"def:"}, []string{"def", "def:"}},
+				{[]string{"{abc:x,", "ab"}, nil, []string{"ab"}},
+				{[]string{"{abc:x # comment"}, nil, nil},
+				{[]string{"{missing"}, nil, []string{"{missing"}},
+			} {
+				name := fmt.Sprintf("enabled=%t/%s/%s", enabled, shell, strings.Join(tt.words, " "))
+				t.Run(name, func(t *testing.T) {
+					completion := cli.MakeCompletion(t.Context(), root, shell, tt.words, nil)
+					got := make([]string, 0, len(completion.Output))
+					for _, suggestion := range completion.Output {
+						got = append(got, suggestion.Text)
+					}
+					want := slices.Clone(tt.base)
+					if enabled {
+						want = slices.Clone(tt.continuous)
+					}
+					slices.Sort(want)
+					if !slices.Equal(got, want) {
+						t.Fatalf("completions = %q, want %q", got, want)
+					}
+				})
+			}
 		}
 	}
 }
@@ -271,9 +322,9 @@ func TestJSONRArgsShellCompletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, help := "name:", "Service name"
+			want, help := "name:", "Service name /name"
 			if len(args) > 1 {
-				want, help = "host:", "Server host"
+				want, help = "host:", "Server host /server/host"
 			}
 			switch shell {
 			case "fish":
@@ -285,11 +336,11 @@ func TestJSONRArgsShellCompletion(t *testing.T) {
 			if args[0] == "" {
 				switch shell {
 				case "bash":
-					want = "\"two words\":   (Quoted field)\nbyName:\nenabled:       (Enable service)\nname:          (Service name)\nserver:        (Server settings)\nservers:\n"
+					want = "\"two words\":   (Quoted field /two words)\nbyName:        (/byName)\nenabled:       (Enable service /enabled)\nname:          (Service name /name)\nserver:        (Server settings /server)\nservers:       (/servers)\n"
 				case "fish":
-					want = "\"two words\":\tQuoted field\nbyName:\t\nenabled:\tEnable service\nname:\tService name\nserver:\tServer settings\nservers:\t\n"
+					want = "\"two words\":\tQuoted field /two words\nbyName:\t/byName\nenabled:\tEnable service /enabled\nname:\tService name /name\nserver:\tServer settings /server\nservers:\t/servers\n"
 				case "zsh":
-					want = "\"two words\"\\::Quoted field\nbyName\\::\nenabled\\::Enable service\nname\\::Service name\nserver\\::Server settings\nservers\\::\n"
+					want = "\"two words\"\\::Quoted field /two words\nbyName\\::/byName\nenabled\\::Enable service /enabled\nname\\::Service name /name\nserver\\::Server settings /server\nservers\\::/servers\n"
 				}
 			}
 			if output.String() != want || destination.Name != "unchanged" {
@@ -307,12 +358,14 @@ func TestJSONRArgsValueShellCompletion(t *testing.T) {
 	for _, tt := range []struct {
 		shell, input, want string
 	}{
-		{"bash", "byName:", "byName:null   (/byName)\nbyName:\\{}    (/byName)\n"},
-		{"fish", "byName:", "byName:null\t/byName\nbyName:{}\t/byName\n"},
-		{"zsh", "byName:", "byName\\:null:/byName\nbyName\\:{}:/byName\n"},
-		{"bash", "enabled:", "enabled:false   (/enabled)\nenabled:true    (/enabled)\n"},
-		{"fish", "enabled:", "enabled:false\t/enabled\nenabled:true\t/enabled\n"},
-		{"zsh", "enabled:", "enabled\\:false:/enabled\nenabled\\:true:/enabled\n"},
+		{"bash", "byName:", "byName:null   (/byName)\nbyName:\\{     (/byName)\n"},
+		{"fish", "byName:", "byName:null\t/byName\nbyName:{\t/byName\n"},
+		{"fish", `byName:\{primary:\{ho`, "byName:{primary:{host:\tServer host /byName/primary/host\n"},
+		{"zsh", "byName:", "byName\\:null:/byName\nbyName\\:{:/byName\n"},
+		{"zsh", `byName:\{primary:\{ho`, "byName\\:{primary\\:{host\\::Server host /byName/primary/host\n"},
+		{"bash", "enabled:", "enabled:false   (Enable service /enabled)\nenabled:true    (Enable service /enabled)\n"},
+		{"fish", "enabled:", "enabled:false\tEnable service /enabled\nenabled:true\tEnable service /enabled\n"},
+		{"zsh", "enabled:", "enabled\\:false:Enable service /enabled\nenabled\\:true:Enable service /enabled\n"},
 	} {
 		t.Run(tt.shell+"/"+tt.input, func(t *testing.T) {
 			c := cli.MakeCompletion(t.Context(), root, tt.shell, []string{tt.input}, nil)

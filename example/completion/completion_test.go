@@ -38,44 +38,84 @@ func TestCompletionExamples(t *testing.T) {
 		{"float", "fish", []string{"--ratio", "0."}, map[string]string{"0.25": "Quarter", "0.5": "Half"}},
 		{"slice", "fish", []string{"--tag", "blue,r"}, map[string]string{"blue,red": "Red tag"}},
 		{"optional value", "fish", []string{"--fields=id,n"}, map[string]string{"id,name": "Display name"}},
+		{"json flag field", "fish", []string{"--config", "{en"}, map[string]string{"{enabled": "", "{enabled:": "Enable the service /enabled"}},
+		{"inherited json flag key choices", "bash", []string{"arguments", "--config", "\\{"}, map[string]string{
+			"\\{children:": "Nested services /children", "\\{enabled:": "Enable the service /enabled", "\\{name:": "Service name /name",
+			"\\{server:": "Server settings /server", "\\{tags:": "Service tags /tags", "\\{}": "close /",
+		}},
+		{"inherited json flag matching key", "bash", []string{"arguments", "--config", "\\{c"}, map[string]string{
+			"\\{children": "", "\\{children:": "Nested services /children",
+		}},
+		{"inherited json flag unknown key", "bash", []string{"arguments", "--config", "\\{unknown"}, map[string]string{"\\{unknown": ""}},
+		{"inherited json flag nested key pointers", "bash", []string{"arguments", "--config", `\{server`, ":", `\{po`}, map[string]string{
+			`\{server:\{port`: "", `\{server:\{port:`: "Server port /server/port",
+		}},
+		{"inherited json flag object punctuation pointers", "bash", []string{"arguments", "--config", `\{server`, ":", `\{port`, ":", "0"}, map[string]string{
+			`\{server:\{port:0`: "Server port /server/port", `\{server:\{port:0,`: "comma /server/", `\{server:\{port:0}`: "close /server/", `\{server:\{port:0}}`: "close /",
+		}},
+		{"inherited json flag array punctuation pointers", "bash", []string{"arguments", "--config", `\{tags`, ":", `\[a`}, map[string]string{
+			`\{tags:\[a`: "Service tags /tags/0", `\{tags:\[a,`: "comma /tags/", `\{tags:\[a]`: "close /tags/", `\{tags:\[a]}`: "close /",
+		}},
+		{"inherited json flag boolean choices", "bash", []string{"arguments", "--config", "\\{enabled", ":"}, map[string]string{
+			"\\{enabled:true": "Enable the service /enabled", "\\{enabled:false": "Enable the service /enabled",
+		}},
+		{"inherited json flag completed boolean", "bash", []string{"arguments", "--config", "\\{enabled", ":", "true"}, map[string]string{
+			"\\{enabled:true": "Enable the service /enabled", "\\{enabled:true,": "comma /", "\\{enabled:true}": "close /",
+		}},
+		{"inherited json flag empty string value", "bash", []string{"arguments", "--config", "\\{name", ":"}, map[string]string{
+			"\\{name:": "Service name /name", "\\{name:_str_": "Service name /name",
+		}},
+		{"json flag value", "fish", []string{"--config={enabled:true"}, map[string]string{
+			"{enabled:true": "Enable the service /enabled", "{enabled:true,": "comma /", "{enabled:true}": "close /",
+		}},
+		{"json flag next field", "fish", []string{"--config={enabled:true,na"}, map[string]string{
+			"{enabled:true,name": "", "{enabled:true,name:": "Service name /name",
+		}},
 		{"bare optional flag", "fish", []string{"--fields", "arguments", "pr"}, map[string]string{"production": "Live environment"}},
 		{"string argument", "fish", []string{"arguments", "st"}, map[string]string{"staging": "Pre-production"}},
 		{"integer argument", "fish", []string{"arguments", "staging", "3"}, map[string]string{"3": "Three replicas"}},
 		{"repeated argument", "fish", []string{"arguments", "staging", "3", "a"}, map[string]string{"api": "HTTP API"}},
 		{"omit selected arguments", "fish", []string{"arguments", "staging", "3", "api", ""}, map[string]string{"web": "Web frontend", "worker": "Background jobs"}},
-		{"json field", "fish", []string{"json", "ser"}, map[string]string{"server:": "Server settings"}},
-		{"nested json field", "fish", []string{"json", "server:{", "ho"}, map[string]string{"host:": "Server host"}},
-		{"omit used json field", "fish", []string{"json", "server:{host:localhost", ""}, map[string]string{"port:": "Server port", "}": "close"}},
-		{"json object", "fish", []string{"json", "server:"}, map[string]string{"server:{}": "/server", "server:{host:": "Server host", "server:{port:": "Server port"}},
-		{"bash json trailing colon", "bash", []string{"json", "server", ":"}, map[string]string{":{}": "/server", ":{host:": "Server host", ":{port:": "Server port"}},
-		{"bash json object", "bash", []string{"json", "server", ":", ""}, map[string]string{"{}": "/server", "{host:": "Server host", "{port:": "Server port"}},
-		{"json boolean", "fish", []string{"json", "enabled:"}, map[string]string{"enabled:true": "/enabled", "enabled:false": "/enabled"}},
-		{"json slice", "fish", []string{"json", "tags:"}, map[string]string{"tags:[": "/tags", "tags:null": "/tags"}},
+		{"json field", "fish", []string{"json", "ser"}, map[string]string{"server:": "Server settings /server"}},
+		{"nested json field", "fish", []string{"json", "server:{", "ho"}, map[string]string{"host:": "Server host /server/host"}},
+		{"omit used json field", "fish", []string{"json", "server:{host:localhost", ""}, map[string]string{"port:": "Server port /server/port", "}": "close /server/"}},
+		{"json object", "fish", []string{"json", "server:"}, map[string]string{"server:{": "Server settings /server", "server:{}": "close /server/", "server:{host:": "Server host /server/host", "server:{port:": "Server port /server/port"}},
+		{"bash json trailing colon", "bash", []string{"json", "server", ":"}, map[string]string{":{": "Server settings /server", ":{}": "close /server/", ":{host:": "Server host /server/host", ":{port:": "Server port /server/port"}},
+		{"bash json object", "bash", []string{"json", "server", ":", ""}, map[string]string{"{": "Server settings /server", "{}": "close /server/", "{host:": "Server host /server/host", "{port:": "Server port /server/port"}},
+		{"json boolean", "fish", []string{"json", "enabled:"}, map[string]string{"enabled:true": "Enable the service /enabled", "enabled:false": "Enable the service /enabled"}},
+		{"json slice", "fish", []string{"json", "tags:"}, map[string]string{"tags:[": "Service tags /tags", "tags:null": "Service tags /tags"}},
 		{"finished json slice", "bash", []string{"json", "tags", ":", "[]"}, map[string]string{"[]": ""}},
-		{"json string prefix", "fish", []string{"json", "server:{host:localhost"}, map[string]string{"server:{host:localhost": "/server/host"}},
-		{"recursive json dict", "fish", []string{"json", "children:"}, map[string]string{"children:{}": "/children", "children:null": "/children"}},
-		{"empty recursive json dict", "bash", []string{"json", "children", ":", "{"}, map[string]string{"{_key_:": "/children/_key_", "{}": "close"}},
+		{"json string prefix", "fish", []string{"json", "server:{host:localhost"}, map[string]string{"server:{host:localhost": "Server host /server/host"}},
+		{"recursive json dict", "fish", []string{"json", "children:"}, map[string]string{"children:{": "Nested services /children", "children:null": "Nested services /children"}},
+		{"empty recursive json dict", "bash", []string{"json", "children", ":", "{"}, map[string]string{"{_key_:": "/children/_key_", "{}": "close /children/"}},
 		{"recursive json dict key", "bash", []string{"json", "children", ":", "{api"}, map[string]string{"{api:": "/children/api"}},
 		{"recursive json dict key colon", "bash", []string{"json", "children", ":", `\{a`, ""}, map[string]string{":": "/children/a"}},
 		{"recursive json dict key colon fish", "fish", []string{"json", "children:", "{a", ""}, map[string]string{":": "/children/a"}},
 		{"recursive json dict key colon zsh", "zsh", []string{"json", "children:", "{a", ""}, map[string]string{":": "/children/a"}},
 		{"nested recursive json dict keys", "fish", []string{"json", "children:{api:{children:{"}, map[string]string{
 			"children:{api:{children:{_key_:": "/children/api/children/_key_",
-			"children:{api:{children:{}}}":    "close",
+			"children:{api:{children:{}":      "close /children/api/children/",
+			"children:{api:{children:{}}}":    "close /",
 		}},
-		{"recursive json dict field", "fish", []string{"json", "children:{api:{", "ch"}, map[string]string{"children:": "Nested services"}},
-		{"recursive json field", "bash", []string{"json", "children:{api:{children:{worker:{", "en"}, map[string]string{"enabled:": "Enable the service"}},
-		{"escaped recursive json field", "bash", []string{"json", `children\:\{api\:\{children\:\{worker\:\{`, "en"}, map[string]string{"enabled:": "Enable the service"}},
-		{"escaped recursive word breaks", "bash", []string{"json", "children", ":", `\{api`, ":", `\{en`}, map[string]string{`\{enabled:`: "Enable the service"}},
+		{"recursive json dict field", "fish", []string{"json", "children:{api:{", "ch"}, map[string]string{"children:": "Nested services /children/api/children"}},
+		{"recursive json field", "bash", []string{"json", "children:{api:{children:{worker:{", "en"}, map[string]string{"enabled:": "Enable the service /children/api/children/worker/enabled"}},
+		{"escaped recursive json field", "bash", []string{"json", `children\:\{api\:\{children\:\{worker\:\{`, "en"}, map[string]string{"enabled:": "Enable the service /children/api/children/worker/enabled"}},
+		{"escaped recursive word breaks", "bash", []string{"json", "children", ":", `\{api`, ":", `\{en`}, map[string]string{`\{enabled:`: "Enable the service /children/api/enabled"}},
 		{"recursive json value", "fish", []string{"json", "children:{api:{children:{worker:{enabled:"}, map[string]string{
-			"children:{api:{children:{worker:{enabled:true":  "/children/api/children/worker/enabled",
-			"children:{api:{children:{worker:{enabled:false": "/children/api/children/worker/enabled",
+			"children:{api:{children:{worker:{enabled:true":  "Enable the service /children/api/children/worker/enabled",
+			"children:{api:{children:{worker:{enabled:false": "Enable the service /children/api/children/worker/enabled",
 		}},
 		{"recursive json boolean prefix", "fish", []string{"json", "children:{api:{children:{worker:{enabled:t"}, map[string]string{
-			"children:{api:{children:{worker:{enabled:true": "/children/api/children/worker/enabled",
+			"children:{api:{children:{worker:{enabled:true": "Enable the service /children/api/children/worker/enabled",
 		}},
 		{"recursive json closer at next word", "fish", []string{"json", "children:{api:{children:{worker:{enabled:true", ""}, map[string]string{
-			"children:": "Nested services", "name:": "Service name", "server:": "Server settings", "tags:": "Service tags", "}}}}": "close",
+			"children:": "Nested services /children/api/children/worker/children", "name:": "Service name /children/api/children/worker/name", "server:": "Server settings /children/api/children/worker/server", "tags:": "Service tags /children/api/children/worker/tags", "}": "close /children/api/children/worker/", "}}}}": "close /",
+		}},
+		{"recursive json close server", "bash", []string{"json", "children", ":", `\{a`, ":", `\{server`, ":", `\{host`, ":", "a", "port", ":", "0", ""}, map[string]string{
+			"}": "close /children/a/server/", "}}}": "close /",
+		}},
+		{"recursive json after closing server", "bash", []string{"json", "children", ":", `\{a`, ":", `\{server`, ":", `\{host`, ":", "a", "port", ":", "0", "}", ""}, map[string]string{
+			"children:": "Nested services /children/a/children", "enabled:": "Enable the service /children/a/enabled", "name:": "Service name /children/a/name", "tags:": "Service tags /children/a/tags", "}": "close /children/a/", "}}": "close /",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -111,7 +151,7 @@ func TestBashJSONTrailingColonReply(t *testing.T) {
 	if err := got.Reply(&reply); err != nil {
 		t.Fatal(err)
 	}
-	const want = "\\{host:   (Server host)\n\\{port:   (Server port)\n\\{}       (/server)\n"
+	const want = "\\{        (Server settings /server)\n\\{host:   (Server host /server/host)\n\\{port:   (Server port /server/port)\n\\{\\}      (close /server/)\n"
 	if reply.String() != want {
 		t.Fatalf("Reply = %q, want %q", reply.String(), want)
 	}
@@ -132,6 +172,12 @@ func TestExampleCommands(t *testing.T) {
 			},
 		},
 		{name: "optional value", args: []string{"--fields"}, want: map[string]any{"fields": "id,name"}},
+		{
+			name: "json flag", args: []string{"--config={name:demo,enabled:true,server:{port:8081}}"},
+			want: map[string]any{"config": map[string]any{
+				"name": "demo", "enabled": true, "server": map[string]any{"host": "", "port": float64(8081)}, "tags": []any{},
+			}},
+		},
 		{
 			name: "arguments", args: []string{"arguments", "staging", "3", "api", "worker"},
 			want: map[string]any{"environment": "staging", "replicas": float64(3), "services": []any{"api", "worker"}},
