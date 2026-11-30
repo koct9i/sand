@@ -84,8 +84,7 @@ func ExampleCompletion_Complete_values() {
 }
 
 func ExampleRelaxedReader_Wrap() {
-	r := jsonr.NewRelaxedReader(strings.NewReader("1 2 # comment\n3,"))
-	r.Wrap('[')
+	r := jsonr.NewRelaxedReader(strings.NewReader("1 2 # comment\n3,")).Wrap('[')
 	var values []int
 	if err := json.UnmarshalRead(r, &values); err != nil {
 		panic(err)

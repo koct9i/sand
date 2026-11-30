@@ -71,6 +71,8 @@ func TestUnmarshalRejectsMalformedInput(t *testing.T) {
 		`'\x41'`, `'\q'`, `"\'"`, "'line\nbreak'", "'line\\\nbreak'",
 		`\`, `\q`, `\\{}`, `"\:"`, `'\{'`, `\{a\:1`,
 		`{} {}`, `1 2`, `true false`, `[] garbage`, `{} /* unfinished`, `{} ,`,
+		`a:`, `a:,`, `a:1,,`, `a:{b:1`, `a:1}`, `a:1 b`, `true:1`, `1:2`,
+		`a:1`, `'root name' /* key */ : bare`, `a\:\{b\:true\}`,
 	} {
 		t.Run(input, func(t *testing.T) {
 			var got any
@@ -228,6 +230,20 @@ func TestRelaxedReaderWrap(t *testing.T) {
 		{"object members", `a:1 b:[2 3] 'c-d':{e:'text',}`, `{"a":1,"b":[2,3],"c-d":{"e":"text"}}`, '{'},
 		{"object trailing comma", `a:1,b:2,`, `{"a":1,"b":2}`, '{'},
 		{"object comments", "# config\na/* key */:bare // next\nb:true, /* done */", `{"a":"bare","b":true}`, '{'},
+		{"detected object", `a:1 b:{c:true}`, `{"a":1,"b":{"c":true}}`, '?'},
+		{"detected object with comments", "# config\na/* key */:bare # done", `{"a":"bare"}`, '?'},
+		{"detected quoted key", `'a/b~c' : [1 2]`, `{"a/b~c":[1,2]}`, '?'},
+		{"detected empty key", `"":1`, `{"":1}`, '?'},
+		{"detected reserved key", `'null':1`, `{"null":1}`, '?'},
+		{"detected escaped punctuation", `a\:\[1\,2\,\]`, `{"a":[1,2]}`, '?'},
+		{"detected bare root string", `bare`, `"bare"`, '?'},
+		{"detected quoted root string", `'text' /* done */`, `"text"`, '?'},
+		{"detected null", `/* config */ null /* done */`, `null`, '?'},
+		{"detected array", `[1 true bare]`, `[1,true,"bare"]`, '?'},
+		{"detected explicit object", `{a:1}`, `{"a":1}`, '?'},
+		{"detected number", `42`, `42`, '?'},
+		{"detected boolean", `true`, `true`, '?'},
+		{"detected long key", `'` + strings.Repeat("a", 8192) + `':1`, `{"` + strings.Repeat("a", 8192) + `":1}`, '?'},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r := NewRelaxedReader(strings.NewReader(tt.input))
@@ -255,6 +271,40 @@ func TestRelaxedReaderWrap(t *testing.T) {
 			got = nil
 			if err := json.Unmarshal(output, &got); err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("one byte reads: output %q, value %#v, error %v; want %#v", output, got, err, want)
+			}
+		})
+	}
+}
+
+func TestRelaxedReaderAutoWrapDisabled(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		modes []byte
+	}{
+		{"default", nil},
+		{"zero", []byte{0}},
+		{"reset", []byte{'?', 0}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := NewRelaxedReader(strings.NewReader("a:1"))
+			for _, mode := range tt.modes {
+				reader.Wrap(mode)
+			}
+			if err := json.UnmarshalRead(reader, new(any)); err == nil {
+				t.Fatal("accepted an implicit object without opting in")
+			}
+		})
+	}
+}
+
+func TestRelaxedReaderAutoWrapEmpty(t *testing.T) {
+	for _, input := range []string{"", " \t\n", "/* empty */", "# empty"} {
+		t.Run(input, func(t *testing.T) {
+			reader := NewRelaxedReader(strings.NewReader(input))
+			reader.Wrap('?')
+			output, err := io.ReadAll(reader)
+			if err != nil || len(output) != 0 {
+				t.Fatalf("ReadAll = %q, %v; want empty output", output, err)
 			}
 		})
 	}
@@ -321,6 +371,18 @@ func TestRelaxedReaderWrapRejectsMalformedInput(t *testing.T) {
 }
 
 func TestSourceErrorOffsets(t *testing.T) {
+	for _, input := range []string{`a:?`, `/* config */ 'a/b~c' /* key */ :?`, `a\:\{b\:?\}`} {
+		t.Run(input, func(t *testing.T) {
+			reader := NewRelaxedReader(strings.NewReader(input))
+			reader.Wrap('?')
+			err := reader.SourceError(json.UnmarshalRead(reader, new(any)))
+			var syntax *jsontext.SyntacticError
+			want := int64(strings.IndexByte(input, '?'))
+			if !errors.As(err, &syntax) || syntax.ByteOffset != want {
+				t.Fatalf("got %v, want syntax error at source byte %d", err, want)
+			}
+		})
+	}
 	for _, prefix := range []string{
 		`/* leading 日本 */`, "# leading\n",
 		" \t\n", " \t/* leading 日本 */",

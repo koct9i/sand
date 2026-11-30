@@ -4,6 +4,7 @@
 // optional and trailing commas in objects and arrays, single-quoted strings, and
 // bare strings matching [A-Za-z_$][A-Za-z0-9_$]*. The tokens true, false, and null
 // retain their JSON meanings; object names with those spellings require quotes.
+// Wrap('?') opts into inferring outer object braces from a root key and colon.
 // Outside strings, structural punctuation ({}[]:,) may be backslash-escaped
 // for shell completion. The backslashes are discarded while reading tokens.
 // Single-quoted strings use JSON escapes and additionally allow \'. All other
@@ -151,13 +152,14 @@ func (w *RelaxedWriter) appendRelaxed(out, p []byte) []byte {
 }
 
 // RelaxedReader transforms JSON tokens without syntax validation.
+// With Wrap('?'), a root string followed by ':' starts an implicit object.
 // Whitespace and comments between tokens are discarded.
 type RelaxedReader struct {
 	in   *bufio.Reader
 	buf  []byte
 	last byte
 	err  error
-	// Wrap input with "[]" or "{}".
+	// Wrap input with "[]" or "{}"; '?' enables object autodetection.
 	wrap     byte
 	openWrap bool // Leave an implicit container open at EOF for completion.
 	// Shift from input to output at the start of last token.
@@ -182,6 +184,9 @@ func (r *RelaxedReader) Read(p []byte) (int, error) {
 	}
 	for len(r.buf) == 0 && r.err == nil {
 		r.err = r.fill()
+		if r.err != nil && r.wrap == '?' {
+			r.wrap = 0
+		}
 		if r.err == io.EOF {
 			if r.outOffset == 0 && r.wrap != 0 {
 				r.emit(r.wrap)
@@ -225,12 +230,15 @@ func (r *RelaxedReader) SourceError(err error) error {
 	}
 }
 
-// Wrap encloses the input in an array ('[') or object ('{').
+// Wrap encloses the input in an array ('[') or object ('{'), or detects an
+// implicit object from a root string followed by ':' ('?').
 // Object wrapping is skipped when the first token, after whitespace and
 // comments, is already '{'. Array wrapping always adds an outer array.
-// Call it before reading; zero leaves the input unwrapped.
-func (r *RelaxedReader) Wrap(wrap byte) {
+// Call it before reading; zero disables wrapping and autodetection.
+// Wrap returns r so it can be chained with NewRelaxedReader.
+func (r *RelaxedReader) Wrap(wrap byte) *RelaxedReader {
 	r.wrap = wrap
+	return r
 }
 
 func (r *RelaxedReader) emit(b ...byte) {
@@ -286,6 +294,11 @@ func (r *RelaxedReader) fill() error {
 		return nil
 	}
 	startShift := r.outOffset - r.inOffset
+	maybeObject := r.outOffset == 0 && r.wrap == '?'
+	if maybeObject {
+		r.wrap = 0 // Record only the container actually inferred below.
+	}
+	stringToken := false
 	r.lastStart = r.inOffset
 	if r.capture {
 		r.source = r.source[:0]
@@ -311,6 +324,7 @@ func (r *RelaxedReader) fill() error {
 	case ',':
 		err = r.comma()
 	case '"', '\'':
+		stringToken = true
 		err = r.string(c)
 	default:
 		// Leave room for an implicit object opener and the opening quote.
@@ -327,6 +341,7 @@ func (r *RelaxedReader) fill() error {
 		b := r.buf[2:]
 		r.buf = r.buf[:0]
 		if isBareString(b) {
+			stringToken = true
 			r.startString()
 			r.emit(b...)
 			r.emit('"')
@@ -335,7 +350,35 @@ func (r *RelaxedReader) fill() error {
 		}
 	}
 	r.last = c
+	if maybeObject && stringToken && err == nil {
+		err = r.detectObject()
+	}
 	return err
+}
+
+// detectObject checks the token after a root string before releasing its buffer.
+// A colon identifies an object member; otherwise the string remains a root value.
+func (r *RelaxedReader) detectObject() error {
+	for {
+		ok, err := r.trivia()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+	}
+	if next, err := r.peek(); err != nil {
+		return err
+	} else if next == ':' {
+		r.buf = append(r.buf, 0)
+		copy(r.buf[1:], r.buf)
+		r.buf[0] = '{'
+		r.outOffset++
+		r.lastShift++
+		r.wrap = '{'
+	}
+	return nil
 }
 
 func (r *RelaxedReader) needsComma(next byte) bool {

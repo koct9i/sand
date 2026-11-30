@@ -19,6 +19,7 @@ type RelaxedJSONConfig struct {
 // RelaxedJSONFlag decodes one relaxed JSON document into T. Each occurrence
 // replaces the previous value. Completion uses T's schema for key names and
 // valid closers, adding colons and commas when a choice is unambiguous.
+// Struct and map values accept object members without outer braces.
 type RelaxedJSONFlag[T any] struct {
 	cli.FlagBase[T, RelaxedJSONConfig, relaxedJSONValue[T]]
 }
@@ -42,7 +43,7 @@ func (*RelaxedJSONFlag[T]) TypeName() string { return "json" }
 func (f *RelaxedJSONFlag[T]) String() string { return cli.FlagStringer(f) }
 
 func (f *RelaxedJSONFlag[T]) Complete(_ context.Context, c *Completion) {
-	completeRelaxedJSON[T](c, c.Input, 0, f.Config.Options, true)
+	completeRelaxedJSON[T](c, c.Input, '?', f.Config.Options, true)
 }
 
 // bashWordBreaks identifies punctuation that belongs to this flag's value.
@@ -71,7 +72,8 @@ func (relaxedJSONValue[T]) ToString(value T) string {
 
 func (v *relaxedJSONValue[T]) Set(input string) error {
 	var value T
-	if err := jsonr.Unmarshal([]byte(input), &value, v.options...); err != nil {
+	reader := jsonr.NewRelaxedReader(strings.NewReader(input)).Wrap('?')
+	if err := reader.SourceError(json.UnmarshalRead(reader, &value, v.options...)); err != nil {
 		return fmt.Errorf("invalid relaxed JSON: %w", err)
 	}
 	*v.val = value
@@ -144,8 +146,7 @@ func (a *RelaxedJSONArguments[T]) Parse(args []string) ([]string, error) {
 	value := a.Value
 	if count > 0 {
 		input := strings.Join(args[:count], "\n")
-		reader := jsonr.NewRelaxedReader(strings.NewReader(input))
-		reader.Wrap('{')
+		reader := jsonr.NewRelaxedReader(strings.NewReader(input)).Wrap('{')
 		if err := reader.SourceError(json.UnmarshalRead(reader, &value, a.Options...)); err != nil {
 			return args, fmt.Errorf("invalid relaxed JSON for argument %s: %w", a.Name, err)
 		}
@@ -170,8 +171,7 @@ func (a *RelaxedJSONArguments[T]) Complete(_ context.Context, c *Completion) {
 
 func completeRelaxedJSON[T any](c *Completion, input string, wrap byte, options []json.Options, suggestComma bool) {
 	word := c.Input
-	reader := jsonr.NewRelaxedReader(strings.NewReader(input))
-	reader.Wrap(wrap)
+	reader := jsonr.NewRelaxedReader(strings.NewReader(input)).Wrap(wrap)
 	comp := jsonr.MakeCompletion(reader, options...)
 	comp.SuggestComma = suggestComma
 	c.Debug("completion: JSON token=%q pointer=%q start=%d value=%t closer=%q\n", comp.Token, comp.Pointer, comp.Start, comp.Value, comp.Closer)

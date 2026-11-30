@@ -23,6 +23,10 @@ Manually typed, unescaped nested braces can still prevent Bash from invoking
 the handler. String-keyed dictionaries suggest `_key_:`, or the key
 you have started followed by `:`, alongside their closing braces.
 
+After `sand example completion json `, completion offers an optional `{` alongside
+field names. You can also type a field directly, such as `server:`, and continue
+completion without outer braces.
+
 Enable `SuggestComma` on a JSON argument for key names and closing containers.
 A single matching key also offers its colon; a single complete value offers
 commas and closing containers:
@@ -71,13 +75,14 @@ and always enables continuous completion with commas:
 ```
 
 It supports objects, arrays, and scalar values. Each occurrence replaces the
-previous document; failed decoding leaves the previous value intact. Set
+previous document; failed decoding leaves the previous value intact. Struct and
+map values also accept object members without outer braces. Set
 `Config: cli.RelaxedJSONConfig{Options: []json.Options{...}}` to pass decoder and
 completion options. Standard flag fields such as `Value`, `Aliases`, `Sources`,
 `Required`, and `Action` are available.
 
-For example, `sand example completion arguments --config \{c` offers
-`\{children` and `\{children:`, completing the matching field name.
+For example, `sand example completion arguments --config c` offers `children`
+and `children:`. Starting with `\{c` offers the same field inside explicit braces.
 
 Explore `sand example completion --help`, then press Tab after flag names or values.
 The command prints the selected values as JSON:

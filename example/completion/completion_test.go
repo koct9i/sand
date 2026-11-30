@@ -46,6 +46,12 @@ func TestCompletionExamples(t *testing.T) {
 		{"inherited json flag matching key", "bash", []string{"arguments", "--config", "\\{c"}, map[string]string{
 			"\\{children": "", "\\{children:": "Nested services /children",
 		}},
+		{"inherited json flag bare matching key", "fish", []string{"arguments", "--config", "c"}, map[string]string{
+			"children": "", "children:": "Nested services /children",
+		}},
+		{"inherited json flag bare nested key", "bash", []string{"arguments", "--config", "server", ":", `\{po`}, map[string]string{
+			`server:\{port`: "", `server:\{port:`: "Server port /server/port",
+		}},
 		{"inherited json flag unknown key", "bash", []string{"arguments", "--config", "\\{unknown"}, map[string]string{"\\{unknown": ""}},
 		{"inherited json flag nested key pointers", "bash", []string{"arguments", "--config", `\{server`, ":", `\{po`}, map[string]string{
 			`\{server:\{port`: "", `\{server:\{port:`: "Server port /server/port",
@@ -64,6 +70,12 @@ func TestCompletionExamples(t *testing.T) {
 		}},
 		{"inherited json flag empty string value", "bash", []string{"arguments", "--config", "\\{name", ":"}, map[string]string{
 			"\\{name:": "Service name /name", "\\{name:_str_": "Service name /name",
+		}},
+		{"inherited json flag empty number value", "bash", []string{"arguments", "--config", `\{server:\{port:`}, map[string]string{
+			`\{server:\{port:`: "Server port /server/port", `\{server:\{port:0`: "Server port /server/port",
+		}},
+		{"inherited json flag empty number word breaks", "bash", []string{"arguments", "--config", `\{server`, ":", `\{port`, ":"}, map[string]string{
+			`\{server:\{port:`: "Server port /server/port", `\{server:\{port:0`: "Server port /server/port",
 		}},
 		{"json flag value", "fish", []string{"--config={enabled:true"}, map[string]string{
 			"{enabled:true": "Enable the service /enabled", "{enabled:true,": "comma /", "{enabled:true}": "close /",
@@ -174,6 +186,12 @@ func TestExampleCommands(t *testing.T) {
 		{name: "optional value", args: []string{"--fields"}, want: map[string]any{"fields": "id,name"}},
 		{
 			name: "json flag", args: []string{"--config={name:demo,enabled:true,server:{port:8081}}"},
+			want: map[string]any{"config": map[string]any{
+				"name": "demo", "enabled": true, "server": map[string]any{"host": "", "port": float64(8081)}, "tags": []any{},
+			}},
+		},
+		{
+			name: "json flag without outer braces", args: []string{"--config=name:demo,enabled:true,server:{port:8081}"},
 			want: map[string]any{"config": map[string]any{
 				"name": "demo", "enabled": true, "server": map[string]any{"host": "", "port": float64(8081)}, "tags": []any{},
 			}},

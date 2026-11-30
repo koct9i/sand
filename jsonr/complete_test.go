@@ -210,6 +210,12 @@ func TestMakeCompletionWrap(t *testing.T) {
 	}{
 		{"unwrapped", `{a:1 b`, 0, Completion{Token: "b", Pointer: "/", Closer: "}", Start: 5, Keys: []string{"a"}}},
 		{"empty object", ``, '{', Completion{Pointer: "/", Wrap: '{'}},
+		{"detected empty input", ``, '?', Completion{Value: true}},
+		{"detected root string", `hello`, '?', Completion{Token: "hello", Value: true}},
+		{"detected explicit object", `{a:1 b`, '?', Completion{Token: "b", Pointer: "/", Closer: "}", Start: 5, Keys: []string{"a"}}},
+		{"detected object value", `a:1`, '?', Completion{Token: "1", Pointer: "/a", Start: 2, Value: true, Keys: []string{"a"}, Wrap: '{'}},
+		{"detected nested object", `a:{b:1 `, '?', Completion{Pointer: "/a/", Closer: "}", Start: 7, Keys: []string{"b"}, Wrap: '{'}},
+		{"detected escaped object", `a\:1`, '?', Completion{Token: "1", Pointer: "/a", Start: 3, Value: true, Keys: []string{"a"}, Wrap: '{'}},
 		{"object prefix", `na`, '{', Completion{Token: `na`, Pointer: "/", Wrap: '{'}},
 		{"object value", `a:1`, '{', Completion{Token: "1", Pointer: "/a", Start: 2, Value: true, Keys: []string{"a"}, Wrap: '{'}},
 		{"nested object", `a:{b:1 `, '{', Completion{Pointer: "/a/", Closer: "}", Start: 7, Keys: []string{"b"}, Wrap: '{'}},
@@ -236,6 +242,7 @@ func TestMakeCompletionWrap(t *testing.T) {
 			got.input = ``
 			got.scalar = 0
 			got.finished = false
+			got.rootName = ""
 			if len(got.Keys) == 0 {
 				got.Keys = nil
 			}
@@ -492,6 +499,9 @@ func TestCompletionComplete(t *testing.T) {
 		want  map[string]string
 	}{
 		{"", map[string]string{"{": "", "{}": "close /", "{enabled:": "Enable service /enabled"}},
+		{"en", map[string]string{"enabled:": "Enable service /enabled"}},
+		{"enabled ", map[string]string{":": "/enabled"}},
+		{"enabled:", map[string]string{"true": "Enable service /enabled", "false": "Enable service /enabled"}},
 		{"{", map[string]string{"enabled:": "Enable service /enabled", "}": "close /"}},
 		{"{enabled:", map[string]string{"true": "Enable service /enabled", "false": "Enable service /enabled"}},
 		{"{enabled:t", map[string]string{"true": "Enable service /enabled"}},
@@ -501,7 +511,34 @@ func TestCompletionComplete(t *testing.T) {
 		{"{/* unfinished", map[string]string{}},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
-			completion := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)))
+			reader := NewRelaxedReader(strings.NewReader(tt.input))
+			reader.Wrap('?')
+			completion := MakeCompletion(reader)
+			got := map[string]string{}
+			completion.Complete(config{}, got)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("Complete = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompletionObjectPrefixRequiresAutoWrap(t *testing.T) {
+	type config struct {
+		Child bool `json:"child"`
+	}
+	for _, tt := range []struct {
+		name string
+		wrap byte
+		want map[string]string
+	}{
+		{"default", 0, map[string]string{}},
+		{"auto", '?', map[string]string{"child:": "/child"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := NewRelaxedReader(strings.NewReader("ch"))
+			reader.Wrap(tt.wrap)
+			completion := MakeCompletion(reader)
 			got := map[string]string{}
 			completion.Complete(config{}, got)
 			if !reflect.DeepEqual(got, tt.want) {
@@ -621,6 +658,13 @@ func TestCompletionSuggestComma(t *testing.T) {
 		want  []string
 	}{
 		{input: "{", want: []string{"{abc:", "{def:", "{}"}},
+		{input: "a", wrap: '?', want: []string{"abc", "abc:"}},
+		{input: "'a", wrap: '?', want: []string{"abc", "abc:"}},
+		{input: "abc ", wrap: '?', want: []string{"abc :"}},
+		{input: "abc:x", wrap: '?', want: []string{"abc:x", "abc:x,"}},
+		{input: "def:t", wrap: '?', want: []string{"def:true", "def:true,"}},
+		{input: "", wrap: '{', want: []string{"{", "abc:", "def:"}},
+		{input: " /* ready */ ", wrap: '{', want: []string{" /* ready */ {", " /* ready */ abc:", " /* ready */ def:"}},
 		{input: "{na", root: names{}, want: []string{"{name:", "{namespace:"}},
 		{input: "{a", want: []string{"{abc", "{abc:"}},
 		{input: "{'a", want: []string{"{abc", "{abc:"}},
@@ -639,9 +683,13 @@ func TestCompletionSuggestComma(t *testing.T) {
 		{input: "{abc:'two w", want: []string{`{abc:"two w"`, `{abc:"two w",`, `{abc:"two w"}`}},
 		{input: `{abc:"\u0078"`, want: []string{`{abc:"\u0078"`, `{abc:"\u0078",`, `{abc:"\u0078"}`}},
 		{input: `\{abc\:x`, want: []string{`\{abc\:x`, `\{abc\:x,`, `\{abc\:x}`}},
+		{input: "", root: 0, want: []string{"", "0"}},
+		{input: "", root: uint(0), want: []string{"", "0"}},
+		{input: "", root: 0.0, want: []string{"", "0"}},
+		{input: "{numbers:[", root: values{}, want: []string{"{numbers:[", "{numbers:[0", "{numbers:[]", "{numbers:[]}"}},
 		{input: "{numbers:[1.00e+02", root: values{}, want: []string{"{numbers:[1.00e+02", "{numbers:[1.00e+02,", "{numbers:[1.00e+02]", "{numbers:[1.00e+02]}"}},
 		{input: "{numbers:[1e", root: values{}, want: []string{"{numbers:[1e"}},
-		{input: "{numbers:[1,", root: values{}, want: []string{"{numbers:[1,0", "{numbers:[1,0,", "{numbers:[1,0]", "{numbers:[1,0]}", "{numbers:[1,]", "{numbers:[1,]}"}},
+		{input: "{numbers:[1,", root: values{}, want: []string{"{numbers:[1,", "{numbers:[1,0", "{numbers:[1,]", "{numbers:[1,]}"}},
 		{input: "{bytes:", root: values{}, want: []string{`{bytes:""`, "{bytes:null"}},
 		{input: "{bytes:null", root: values{}, want: []string{"{bytes:null", "{bytes:null,", "{bytes:null}"}},
 		{input: `{bytes:""`, root: values{}, want: []string{`{bytes:""`, `{bytes:"",`, `{bytes:""}`, "{bytes:null"}},
@@ -848,7 +896,7 @@ func FuzzMakeCompletion(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, input []byte) {
 		original := bytes.Clone(input)
-		for _, wrap := range []byte{0, '{', '['} {
+		for _, wrap := range []byte{0, '?', '{', '['} {
 			reader := NewRelaxedReader(bytes.NewReader(input))
 			reader.Wrap(wrap)
 			got := MakeCompletion(reader)

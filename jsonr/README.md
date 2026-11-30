@@ -67,12 +67,18 @@ It buffers at most 256 bytes of string content before keeping a string quoted.
 Complete JSON values need no flush. Output errors are retained for subsequent
 writes. The writer expects valid JSON and does not validate syntax.
 
-`NewRelaxedReader(reader)` exposes the conversion as an `io.Reader`. Before
-reading, call `Wrap('[')` to enclose a list of values in an array, or `Wrap('{')`
-to enclose object members in an object. For example, `1 2 3,` becomes `[1,2,3]`,
-and `name:'example' ports:[8080 8081]` becomes an object. Object wrapping is skipped
+`NewRelaxedReader(reader)` exposes the conversion as an `io.Reader`. Call
+`Wrap('?')` before reading to detect optional outer object braces from a root key
+followed by `:`: `name:'example' ports:[8080 8081]` becomes an object. Root strings,
+numbers, booleans, arrays, and `null` remain values of their own kind. Autodetection
+is disabled by default, including in `Unmarshal`; `Wrap(0)` disables it explicitly.
+`Wrap` returns the reader, allowing `NewRelaxedReader(reader).Wrap('?')`.
+Call `Wrap('[')` to enclose a list of values in an array, or
+`Wrap('{')` to require object members even before a colon is present. For example,
+`1 2 3,` with array wrapping becomes `[1,2,3]`. Explicit object wrapping is skipped
 when the first token after whitespace and comments is already `{`; array
-wrapping always adds an outer array. Empty input produces an empty container.
+wrapping always adds an outer array. Explicit wrapping turns empty input into an
+empty container.
 Whitespace and comments between tokens are discarded. Decode the result with
 `json.UnmarshalRead`.
 
@@ -94,6 +100,9 @@ object or array. `Completion.Wrap` reports the reader's active wrapping mode;
 it is zero when an explicit outer object disables object wrapping. Implicit
 containers remain open at EOF and are excluded from `Closer`, while `Start` still
 refers to the original source.
+At the start of an implicit object, completion offers `{` with note `open /`
+alongside field names. The opening brace is optional: field and value completion
+also work when the outer braces are omitted.
 
 `completion.Complete(Config{}, results)` adds matching replacements, selecting
 field names or values from the parsed completion state. Field suggestions use
@@ -105,6 +114,9 @@ quoted names stay quoted, and field names include a following colon. For example
 a field tagged `json:"name" help:"Service name"` produces
 `map["name:"] = "Service name /name"`. Comments produce no suggestions. Create the
 completion with `MakeCompletion(reader)`.
+With `Wrap('?')`, a root string prefix such as `na` also completes member names
+for object schemas without requiring an opening brace. Nullable objects can offer
+both matching member names and `null`.
 
 String-keyed maps suggest `_key_:` for an empty key prefix, or the
 entered key followed by `:`. Existing keys are omitted and notes show each key's
@@ -135,8 +147,9 @@ slash. For example, `server:{port:0` uses `comma /server/` and `close /server/`,
 while `tags:[a` uses `/tags/` for both. Key and value notes use the full field or
 element pointer, such as `/server/port` or `/tags/0`.
 The current input is a fallback only when there are no
-matches. Empty string value prefixes offer an empty replacement and `_str_`,
-without comma or closer variants for the placeholder. Quoted complete values
+matches. Empty string and number value prefixes offer an empty replacement
+alongside `_str_` or `0`, without comma or closer variants for the placeholder.
+Quoted complete values
 retain their source spelling, including escapes.
 Existing commas, incomplete numbers, and completed root documents do not receive
 another comma. This mode is disabled by default.
