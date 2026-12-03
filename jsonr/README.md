@@ -145,6 +145,22 @@ unsigned types and overflow checked before assigning the destination.
 
 `jsonr.Marshal` removes quotes around size strings such as `1MiB`.
 
+## Durations
+
+`DurationMarshalFunc()` and `DurationUnmarshalFunc()` provide opt-in handlers for
+`time.Duration`:
+
+```go
+marshal := json.WithMarshalers(jsonr.DurationMarshalFunc())
+unmarshal := json.WithUnmarshalers(jsonr.DurationUnmarshalFunc())
+```
+
+Pass these options to the relaxed or standard JSON v2 functions. Durations are
+formatted with `time.Duration.String()` and parsed with `time.ParseDuration`,
+accepting values such as `1h30m`, `250ms`, and `-5s`. In relaxed JSON, these values
+can be bare strings: `{timeout:1.5s}`. JSON `null` becomes zero; numeric input,
+invalid duration strings, and overflow are rejected without changing the value.
+
 ## Streaming and outer containers
 
 `NewRelaxedReader(reader)` converts relaxed JSON to standard JSON as an
