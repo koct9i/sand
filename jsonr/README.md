@@ -106,6 +106,45 @@ Compact output uses spaces as separators. Indented output keeps its whitespace.
 Comments, quote styles, line continuations, and original formatting are discarded
 through a round trip.
 
+## Byte sizes
+
+`SizeMarshalFunc[T]()` and `SizeUnmarshalFunc[T]()` provide opt-in JSON
+handlers for signed and unsigned integer types, including named types:
+
+```go
+type Size int64
+
+marshal := json.WithMarshalers(jsonr.SizeMarshalFunc[Size]())
+unmarshal := json.WithUnmarshalers(jsonr.SizeUnmarshalFunc[Size]())
+```
+
+Pass these options to `jsonr.Marshal` and `jsonr.Unmarshal`, or the standard JSON
+v2 functions. Only the selected type uses size formatting, so a named type
+can distinguish byte counts from ordinary integer fields.
+
+It accepts JSON integers and byte size strings such as `1Ki`, `1.5Mi`, `1G`,
+and `2 MiB`. Byte suffixes are case-insensitive, except that bare lowercase `m`
+(milli) is unsupported. Optional `B` suffixes, spaces before units, and underscores
+in the numeric part are accepted.
+
+Integer byte strings are parsed exactly. Scaling and fractional values use
+`float64`, so large sizes (more 8PiB) may lose precision. Fractional bytes are
+truncated after scaling.  Signs are supported, with negative values rejected for
+unsigned types and overflow checked before assigning the destination.
+
+`SizeMarshalFunc` emits shortest form as number or string with suffix.
+
+| Bytes | Standard JSON output |
+| --- | --- |
+| 0 | `0` |
+| 1000 | `"1kB"` |
+| 1024 | `"1KiB"` |
+| 1536 | `1536` |
+| 1048576 | `"1MiB"` |
+| 1500000 | `"1500kB"` |
+
+`jsonr.Marshal` removes quotes around size strings such as `1MiB`.
+
 ## Streaming and outer containers
 
 `NewRelaxedReader(reader)` converts relaxed JSON to standard JSON as an
