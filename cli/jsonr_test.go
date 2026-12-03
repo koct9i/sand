@@ -37,8 +37,8 @@ func TestJSONRArgsParse(t *testing.T) {
 		{"name:example", "enabled:true", "server:{", "host:localhost", "ports:[8080", "8081]", "}"},
 		{"name:example\nenabled:true\nserver:{host:localhost ports:[8080 8081]}"},
 		{"{name:example enabled:true server:{host:localhost ports:[8080,8081,]}}"},
-		{"# configuration\n{", "name:example // service name", "enabled:true", "server:{host:localhost ports:[8080 8081]}", "}"},
-		{"name:'example' # service name", "enabled:true", "server:{host:'localhost' ports:[8080 8081]}"},
+		{"// configuration\n{", "name:example // service name", "enabled:true", "server:{host:localhost ports:[8080 8081]}", "}"},
+		{"name:'example' // service name", "enabled:true", "server:{host:'localhost' ports:[8080 8081]}"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var got jsonrConfig
@@ -190,12 +190,14 @@ func TestJSONRArgsCompletion(t *testing.T) {
 		{[]string{"server:{\"\\u0068o"}, map[string]string{"server:{host:": "Server host /server/host"}},
 		{[]string{"'two w"}, map[string]string{"\"two words\":": "Quoted field /two words"}},
 		{[]string{"/* comment */ na"}, map[string]string{"/* comment */ name:": "Service name /name"}},
-		{[]string{"name:example # comment", "en"}, map[string]string{"enabled:": "Enable service /enabled"}},
+		{[]string{"name:example // comment", "en"}, map[string]string{"enabled:": "Enable service /enabled"}},
 		{[]string{"server:{host:localhost"}, map[string]string{"server:{host:localhost": "Server host /server/host"}},
 		{[]string{"name:'hel"}, map[string]string{"name:hel": "Service name /name"}},
-		{[]string{"# comment"}, map[string]string{}},
+		{[]string{`name\:\"hel`}, map[string]string{`name\:hel`: "Service name /name"}},
+		{[]string{`name\:\'it\\\'s`}, map[string]string{`name\:it's`: "Service name /name"}},
+		{[]string{"name:#tag"}, map[string]string{"name:#tag": "Service name /name"}},
+		{[]string{"name:example#tag"}, map[string]string{"name:example#tag": "Service name /name"}},
 		{[]string{"// comment"}, map[string]string{}},
-		{[]string{"name:example # comment"}, map[string]string{}},
 		{[]string{"name:example // comment"}, map[string]string{}},
 		{[]string{"name:example /* unfinished"}, map[string]string{}},
 		{[]string{"/* unfinished"}, map[string]string{}},
@@ -281,7 +283,7 @@ func TestJSONRArgsSuggestComma(t *testing.T) {
 				{[]string{"{abc:x,"}, []string{"{abc:x,def:", "{abc:x,}"}, []string{"{abc:x,def", "{abc:x,def:", "{abc:x,}"}},
 				{[]string{"{abc:x,", "de"}, []string{"def:"}, []string{"def", "def:"}},
 				{[]string{"{abc:x,", "ab"}, nil, []string{"ab"}},
-				{[]string{"{abc:x # comment"}, nil, nil},
+				{[]string{"{abc:x // comment"}, nil, nil},
 				{[]string{"{missing"}, nil, []string{"{missing"}},
 			} {
 				name := fmt.Sprintf("enabled=%t/%s/%s", enabled, shell, strings.Join(tt.words, " "))
@@ -455,6 +457,8 @@ func TestRelaxedJSONFlagValueTypes(t *testing.T) {
 	t.Run("implicit map", func(t *testing.T) { testRelaxedJSONFlagValue(t, "abc:1 def:2", map[string]int{"abc": 1, "def": 2}) })
 	t.Run("implicit quoted map key", func(t *testing.T) { testRelaxedJSONFlagValue(t, `"null":1`, map[string]int{"null": 1}) })
 	t.Run("implicit null prefix key", func(t *testing.T) { testRelaxedJSONFlagValue(t, "n:1", map[string]int{"n": 1}) })
+	t.Run("implicit reserved key", func(t *testing.T) { testRelaxedJSONFlagValue(t, "true:1", map[string]int{"true": 1}) })
+	t.Run("implicit multiline key", func(t *testing.T) { testRelaxedJSONFlagValue(t, "'a\\\nb':1", map[string]int{"ab": 1}) })
 	t.Run("null", func(t *testing.T) { testRelaxedJSONFlagValue(t, "null", (*jsonrConfig)(nil)) })
 	t.Run("null with comments", func(t *testing.T) { testRelaxedJSONFlagValue(t, "/* config */ null /* end */", (*jsonrConfig)(nil)) })
 	t.Run("null map", func(t *testing.T) { testRelaxedJSONFlagValue(t, "null", map[string]int(nil)) })
@@ -571,7 +575,7 @@ func TestRelaxedJSONFlagCompletion(t *testing.T) {
 			words []string
 			want  []string
 		}{
-			{[]string{"--config", ""}, []string{"{", "{}", "{abc:", "{def:"}},
+			{[]string{"--config", ""}, []string{"{", "abc:", "def:"}},
 			{[]string{"--config", "a"}, []string{"abc", "abc:"}},
 			{[]string{"--config", "'a"}, []string{"abc", "abc:"}},
 			{[]string{"--config=abc:"}, []string{"abc:", "abc:_str_"}},

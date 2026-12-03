@@ -84,11 +84,23 @@ func ExampleCompletion_Complete_values() {
 }
 
 func ExampleRelaxedReader_Wrap() {
-	r := jsonr.NewRelaxedReader(strings.NewReader("1 2 # comment\n3,")).Wrap('[')
+	r := jsonr.NewRelaxedReader(strings.NewReader("1 2 // comment\n3,")).Wrap('[')
 	var values []int
 	if err := json.UnmarshalRead(r, &values); err != nil {
 		panic(err)
 	}
 	fmt.Println(values)
 	// Output: [1 2 3]
+}
+
+func ExampleRelaxedReader_EscapeForShell() {
+	r := jsonr.NewRelaxedReader(strings.NewReader(`name\:\"hello world\"`)).Wrap('?').EscapeForShell(true)
+	var config struct {
+		Name string `json:"name"`
+	}
+	if err := json.UnmarshalRead(r, &config); err != nil {
+		panic(err)
+	}
+	fmt.Println(config.Name)
+	// Output: hello world
 }

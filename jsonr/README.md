@@ -2,37 +2,18 @@
 
 A relaxed JSON encoder and decoder built on Go 1.27's `encoding/json/v2` and
 `encoding/json/jsontext`. No external dependencies or experiment flags are needed.
+It accepts standard JSON and most of the
+[Relaxed JSON specification](https://www.relaxedjson.org/specification).
 
-Decoding accepts standard JSON plus:
-
-- `//`, `/* ... */`, and `#` comments between tokens.
-- Optional commas between object members and array elements, and trailing commas.
-- Single-quoted strings, with JSON escapes and the additional `\'` escape.
-- Backslash-escaped structural punctuation (`\{`, `\}`, `\[`, `\]`, `\:`,
-  and `\,`) outside strings, for shell completion. Quoted strings keep their
-  usual JSON escape rules.
-- Bare strings matching `[A-Za-z_$][A-Za-z0-9_$]*`, as keys or values.
-  `true`, `false`, and `null` retain their JSON meanings and require quotes
-  when used as object keys or string values.
-
-Encoding omits commas between members and elements, and omits quotes from bare
-strings in both keys and values. Strings with more than 256 bytes of encoded
-content remain quoted, as do reserved words and strings that are not identifiers.
-Compact output uses spaces as separators; indented output keeps its whitespace.
-Comments and original formatting are discarded. This is a defined subset of
-relaxed syntax, not a full JSON5 implementation: numbers follow standard JSON
-rules, and colons remain required. For example, `{a:1 b:[2 3]}` decodes like
-`{"a":1,"b":[2,3]}`.
+## Example
 
 ```go
 package main
 
 import (
     "fmt"
-    "encoding/json/jsontext"
-    "encoding/json/v2"
 
-    "github.com/koct9i/junk/jsonr"
+    "github.com/koct9i/sand/jsonr"
 )
 
 func main() {
@@ -48,138 +29,193 @@ func main() {
     if err != nil {
         panic(err)
     }
-    b, err := jsonr.Marshal(config,
-        json.Deterministic(true), jsontext.WithIndent("  "))
+    b, err := jsonr.Marshal(config)
     if err != nil {
         panic(err)
     }
     fmt.Println(string(b))
+    // {name:example ports:[8080 8081]}
 }
 ```
 
-`Marshal` produces one value without a final newline. `Unmarshal` requires exactly
-one value and allows surrounding comments and whitespace.
+`Unmarshal` requires exactly one value and accepts surrounding comments and
+whitespace. `Marshal` produces one value without a final newline.
 
-`NewRelaxedWriter(writer)` exposes the encoding conversion as an `io.Writer`.
-Pass it to `json.MarshalWrite`, or write standard JSON directly. It omits commas
-and unquotes short bare strings, including when tokens span multiple writes.
-It buffers at most 256 bytes of string content before keeping a string quoted.
-Complete JSON values need no flush. Output errors are retained for subsequent
-writes. The writer expects valid JSON and does not validate syntax.
+## Decoding syntax
 
-`NewRelaxedReader(reader)` exposes the conversion as an `io.Reader`. Call
-`Wrap('?')` before reading to detect optional outer object braces from a root key
-followed by `:`: `name:'example' ports:[8080 8081]` becomes an object. Root strings,
-numbers, booleans, arrays, and `null` remain values of their own kind. Autodetection
-is disabled by default, including in `Unmarshal`; `Wrap(0)` disables it explicitly.
+- `//` line comments and `/* ... */` block comments between tokens.
+- Optional commas between array elements and object members, including trailing
+  commas. Colons between names and values remain required.
+- Matching single, double, or backtick quotes, with backslash line continuations.
+- Bare keys and string values containing Unicode and punctuation, such as
+  `a/b`, `user@example`, `retry-after`, `1.5s`, and `#tag`.
+- Reserved words as bare keys: `{true:false 01:null}` decodes like
+  `{"true":false,"01":null}`. A colon, optionally after whitespace or comments,
+  identifies a key; its original spelling is preserved.
+
+Bare strings cannot contain unescaped whitespace, structural punctuation
+(`{}`, `[]`, `:`, and `,`), quotes, or the comment starters `//` and `/*`.
+The `#` character is ordinary string content.
+In value positions, `true`, `false`, `null`, and parsable numbers retain their
+JSON types. Quote or escape them when a string is intended.
+
+### Escapes and multiline strings
+
+In bare strings, a backslash escapes the next character literally:
+`hello\ world` becomes `"hello world"`, `a\:b` becomes `"a:b"`, and `\n` becomes
+`"n"`. Any escape forces string type, so `\true` and `\123` are strings.
+Unicode escapes such as `\u0061` use JSON decoding, including surrogate pairs.
+
+Quoted strings use JSON escapes and also allow escaping their matching quote.
+For example, `'it\'s'` decodes to `"it's"`. Unknown escapes such as `"\q"` are
+rejected, as is `\'` inside double quotes.
+
+A backslash followed by LF, CRLF, or CR continues a quoted string on the next
+line. The backslash and line ending are discarded; spaces and indentation are
+preserved. This works in all three quote styles, in both keys and values:
+
+```text
+"one \
+two"
+```
+
+The result is `"one two"`. Unescaped line endings inside quoted strings are
+rejected.
+
+### Compatibility limits
+
+Number recognition reserves tokens matching
+`[+-]?[0-9]*\.?[0-9]+([Ee][+-]?[0-9]+)?`, but number decoding requires standard
+JSON syntax. Relaxed forms such as `+1`, `.5`, and `01` are rejected as values;
+they are accepted as bare keys. Use quotes or escapes to read them as string
+values. Tokens such as `1e3` are numbers; `1e`, `1.`, and `1+2` are bare strings.
+
+Only JSON whitespace (space, tab, CR, and LF) separates tokens. Other Unicode
+whitespace is retained in bare strings; unescaped control bytes below `0x20` are
+rejected. Quoted escape handling follows the JSON rules described above.
+
+## Encoding
+
+Encoding omits commas and unquotes strings that are valid bare values without
+escapes and contain at most 256 encoded bytes. The same rule applies to keys,
+so reserved words used as keys remain quoted. Longer strings and strings with
+escapes, including Unicode escapes, remain double-quoted. This preserves
+`jsontext.EscapeForHTML` and `jsontext.EscapeForJS` options.
+
+Compact output uses spaces as separators. Indented output keeps its whitespace.
+Comments, quote styles, line continuations, and original formatting are discarded
+through a round trip.
+
+## Streaming and outer containers
+
+`NewRelaxedReader(reader)` converts relaxed JSON to standard JSON as an
+`io.Reader`. Whitespace and comments between tokens are discarded; `jsontext`
+validates the converted syntax. Decode it with `json.UnmarshalRead`.
+
+Call `Wrap` before reading to configure an optional outer container:
+
+| Mode | Behavior |
+| --- | --- |
+| `Wrap('?')` | After the first scalar, a second token selects an object for `:` or an array otherwise. Lone values, initial containers, and punctuation pass through. |
+| `Wrap('{')` | Always enclose the input in outer braces; the input must contain object members. |
+| `Wrap('[')` | Always enclose the input in an outer array. |
+| `Wrap(0)` | Disable wrapping and detection; this is the default. |
+
+For example, `name:example ports:[8080 8081]` becomes an object with `Wrap('?')`,
+while `1 2 3,` becomes `[1,2,3]`. With no second token, `bare`, `42`, `true`, and
+`null` retain their own types. Inputs starting with `{` or `[` keep their existing
+outer container. Explicit wrapping turns empty input into an empty container;
+`Wrap('?')` leaves empty input empty.
+Explicit wrapping also applies to input that already starts with a container:
+`[1]` becomes `[[1]]` with `Wrap('[')`, and `{a:1}` becomes `{{a:1}}` with
+`Wrap('{')`. Use `Wrap('?')` when outer object braces are optional.
 `Wrap` returns the reader, allowing `NewRelaxedReader(reader).Wrap('?')`.
-Call `Wrap('[')` to enclose a list of values in an array, or
-`Wrap('{')` to require object members even before a colon is present. For example,
-`1 2 3,` with array wrapping becomes `[1,2,3]`. Explicit object wrapping is skipped
-when the first token after whitespace and comments is already `{`; array
-wrapping always adds an outer array. Explicit wrapping turns empty input into an
-empty container.
-Whitespace and comments between tokens are discarded. Decode the result with
-`json.UnmarshalRead`.
 
-`MakeCompletion(reader)` inspects incomplete input from a `RelaxedReader` for
-completion. It returns a `Completion` with the token at the cursor, its completion
-position as a JSON Pointer, the closing quotes and containers still open, the
-token's byte offset in the original input, including any opening quote, whether
-the cursor is completing a value, and the keys already read in the current object.
-Keys are unquoted, exclude the active name being completed, and are nil outside
-an object. For example, input `{a:1 b` produces `Keys: []string{"a"}`.
-Trailing whitespace clears the token, advances the array position to `/a/1`, and
-sets the offset to the input length. An offset of `-1` indicates that input ends
-inside a line or block comment, where completion should be suppressed.
-After an object name and trailing whitespace or a completed comment, completion
-suggests the missing `:` instead of another name.
+`NewRelaxedWriter(writer)` converts standard JSON to relaxed JSON as an
+`io.Writer`. Pass it to `json.MarshalWrite`, or write valid JSON directly.
+It handles tokens split across writes, buffers short strings before deciding
+whether to unquote them, and needs no flush after complete values. Output errors
+are retained for subsequent writes. The writer does not validate syntax.
 
-Pass a configured `*RelaxedReader` to `MakeCompletion` to complete an implicit
-object or array. `Completion.Wrap` reports the reader's active wrapping mode;
-it is zero when an explicit outer object disables object wrapping. Implicit
-containers remain open at EOF and are excluded from `Closer`, while `Start` still
-refers to the original source.
-At the start of an implicit object, completion offers `{` with note `open /`
-alongside field names. The opening brace is optional: field and value completion
-also work when the outer braces are omitted.
+## Shell input
 
-`completion.Complete(Config{}, results)` adds matching replacements, selecting
-field names or values from the parsed completion state. Field suggestions use
-the completion's token and pointer, omitting keys already read in that object.
-It uses `json` tags for names and `help` tags for descriptions, skips ignored and
-unexported fields, and follows pointers into nested structs, arrays, slices, and
-map values. Results map complete relaxed JSON field names to descriptions;
-quoted names stay quoted, and field names include a following colon. For example,
-a field tagged `json:"name" help:"Service name"` produces
-`map["name:"] = "Service name /name"`. Comments produce no suggestions. Create the
-completion with `MakeCompletion(reader)`.
-With `Wrap('?')`, a root string prefix such as `na` also completes member names
-for object schemas without requiring an opening brace. Nullable objects can offer
-both matching member names and `null`.
+Call `EscapeForShell(true)` before reading to remove one shell escape layer
+before relaxed JSON parsing. It unescapes backslashes before `{}`, `[]`, `:`,
+`,`, single and double quotes, and backslashes, including inside strings and
+comments. Both conversions happen in one streaming pass.
 
-String-keyed maps suggest `_key_:` for an empty key prefix, or the
-entered key followed by `:`. Existing keys are omitted and notes show each key's
-JSON Pointer. This keeps closing an empty map from being its only suggestion.
+For example, `\{name\:\"two words\"\}` decodes like `{"name":"two words"}`.
+JSON escapes are processed after shell escapes: `\"it\\\"s\"` decodes to the
+string `it"s`.
 
-After a completed object or array, `Complete` returns an empty replacement so
-the shell can finish the current word, alongside container closers.
-It suggests closing the innermost container with a note such as `close /server/` at a new
-token position or after another closing container. Active scalar and string
-prefixes receive value suggestions only: `{enabled:t` suggests `true`, while
-`{enabled:true ` can suggest `}`. The initial parse records whether the innermost
-container can close, without parsing the input again or requiring it to match the
-suggested Go type. When multiple containers are open, a separate suggestion closes
-all of them with the note `close /`.
-Optional `jsontext.Options` arguments to `MakeCompletion` configure parsing;
-duplicate names are allowed by default for completion.
+This option is disabled by default; `EscapeForShell(false)` disables it again.
+The method returns the reader and can be chained with `Wrap`. CLI completion
+enables it explicitly; `MakeCompletion` preserves the reader's setting.
 
-Set `completion.SuggestComma = true` before calling `Complete` for continuous
-completion. At a new key position, matching key names omit their colons and the
-closing container is another choice. A single matching key with no other choices
-appears with and without its colon: `{ch` offers `children` and `children:` when
-that is the only matching field. Multiple value choices are
-offered without punctuation variants: `{enabled:` offers only `true` and `false`.
-A single complete value also offers commas and closers: `{enabled:true` offers
-`true`, `true,`, and `true}` as replacements at `Start`.
-Comma and closer notes identify the containing object or array, with a trailing
-slash. For example, `server:{port:0` uses `comma /server/` and `close /server/`,
-while `tags:[a` uses `/tags/` for both. Key and value notes use the full field or
-element pointer, such as `/server/port` or `/tags/0`.
-The current input is a fallback only when there are no
-matches. Empty string and number value prefixes offer an empty replacement
-alongside `_str_` or `0`, without comma or closer variants for the placeholder.
-Quoted complete values
-retain their source spelling, including escapes.
-Existing commas, incomplete numbers, and completed root documents do not receive
-another comma. This mode is disabled by default.
+## Completion
 
-At value positions, `Complete` follows the full JSON Pointer and suggests `{`
-for structs and maps, `{field:` for struct fields, `[` for arrays and slices,
-`true` and `false` for booleans, and `0` for numbers.
-Struct values also offer `{}` with a closer note such as `close /server/`.
-Key and value notes prepend the field's `help` tag to its JSON Pointer, for example
-`Enable the service /enabled`. Fields without help use only the pointer; array
-elements and map entries retain their containing field's help. Empty value prefixes
-offer an empty replacement alongside `_str_` for strings or `0` for numbers.
-Nonempty string and number prefixes offer
-themselves, preventing unrelated shell completions.
-Pointers, maps, slices, and interfaces also offer `null`; empty interfaces offer
-every JSON value kind. Byte slices use `""` for their base64 string representation,
-while nonempty byte arrays and text-unmarshaled types offer an opening `"`.
-Other suggestions match the current token prefix.
+`MakeCompletion(reader, opts...)` consumes incomplete input and returns:
 
-Options from both standard packages work directly, including indentation,
-deterministic map ordering, custom marshalers/unmarshalers, unknown-member
-rejection, and duplicate-name handling. Go struct tags and JSON customization
-methods retain their v2 behavior. Custom methods see and produce standard JSON;
-the relaxed syntax is handled at the outer boundary.
+- `Token`: the active token, unquoted for strings.
+- `Pointer`: the completion position as a JSON Pointer.
+- `Start`: the token's byte offset in the original input, including its opening
+  quote or escape. Between tokens it is the number of source bytes read; inside
+  a comment it is `-1`.
+- `Closer`: closing quotes and containers, innermost first.
+- `Value`: whether the cursor is completing a value.
+- `Keys`: names already read in the current object, excluding the active name.
+- `Wrap`: the reader's active implicit container, excluded from `Closer`.
 
-Duplicate names and invalid UTF-8 are rejected by default, as in v2. The reader
-only converts relaxed syntax; `jsontext` validates the normalized JSON. Decoder
-error byte offsets are translated using the input and output byte counts at the
-previous token's start, accounting for inserted commas and quotes and removed
-comments and whitespace before that token.
+For example, `{a:1 b` produces token `b`, pointer `/`, and keys `[]string{"a"}`.
+Trailing whitespace clears the token and advances an array's element pointer.
+Parsing stops at the first syntax error. Duplicate names are allowed by default
+for completion; optional `jsontext.Options` arguments configure validation.
 
-Run `go test ./...` to check the package and examples. Fuzz targets cover strict
-JSON compatibility, optional commas, and relaxed round trips.
+Call `completion.Complete(schema, results)` to add replacements and descriptions
+to a `map[string]string`. The schema can be a Go value or `reflect.Type`.
+It follows structs, maps, pointers, arrays, and slices; uses `json` and `help`
+tags; and omits ignored fields and keys already present.
+
+Field suggestions include a colon: a field tagged
+`json:"name" help:"Service name"` produces `"name:": "Service name /name"`.
+String-keyed maps offer `_key_:` or the entered key followed by `:`.
+After a key and trailing whitespace or a completed comment, completion offers
+its missing colon. With `Wrap('?')`, a root string prefix can complete object
+members without an opening brace. At an empty object position, automatic wrapping
+also offers `{` with note `open /`. Forced `Wrap('{')` accepts member suggestions
+without offering another opening brace. Reserved keys can be quoted while completing
+an unfinished name; decoding bare reserved keys requires the following colon.
+
+At value positions, suggestions follow the Go type: objects and their fields,
+arrays, booleans, numeric or string placeholders, and `null` for nullable types.
+Empty strings and numbers offer an empty replacement alongside `_str_` or `0`.
+Byte slices use `""` for base64 content; text-unmarshaled types offer an opening
+quote. Notes combine field help with the JSON Pointer.
+
+At a valid token boundary, completion offers container closers with notes such
+as `close /server/`. A completed object or array also offers an empty replacement
+so the shell can finish the current word. Comments produce no suggestions.
+
+Set `completion.SuggestComma = true` for continuous completion. At key positions,
+matching names can also be offered without colons. Complete scalar values offer
+commas and closers: `{enabled:true` can offer `true`, `true,`, and `true}`.
+Comma and closer notes identify the containing object or array. Complete quoted
+values retain their source spelling; placeholders and incomplete numbers do not
+receive punctuation variants. With no matches, the current input is preserved.
+This mode is disabled by default.
+
+## Options and errors
+
+`Marshal` and `Unmarshal` accept options from both `encoding/json/v2` and
+`encoding/json/jsontext`, including indentation, deterministic ordering, unknown
+member rejection, and duplicate-name handling. Go struct tags and custom
+marshalers/unmarshalers retain their v2 behavior; custom methods see standard JSON.
+Duplicate names and invalid UTF-8 are rejected by default.
+
+`Unmarshal` translates error offsets to the relaxed source automatically. When
+using `json.UnmarshalRead` directly, pass its error to `reader.SourceError` for
+that translation. Offsets inside rewritten strings can be approximate.
+
+Run `go test ./jsonr ./cli` from the repository root to check the package,
+examples, and CLI integration. Fuzz targets cover strict JSON compatibility,
+optional commas, completion, and relaxed round trips.

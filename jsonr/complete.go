@@ -51,7 +51,8 @@ type Completion struct {
 	finished bool
 	// colonPointer identifies a completed object name awaiting its colon after trivia.
 	colonPointer string
-	// rootName is the pointer for a root string that may name an unwrapped member.
+	// rootName is the pointer for a root string that may name an unwrapped member;
+	// "/" also marks an empty root when wrapping is automatic.
 	rootName string
 }
 
@@ -62,7 +63,7 @@ type Completion struct {
 // than an object name or an already completed document.
 // Keys contains the unquoted names already read in the current object, excluding
 // the active name being completed. It is nil outside an object.
-// A *RelaxedReader input is used directly, preserving its wrapping configuration.
+// A *RelaxedReader input is used directly, preserving its configuration.
 // Wrap reports its inferred or configured implicit container, or zero for none.
 // Implicit containers stay open at EOF and are excluded from Closer.
 // When there is no active token, the offset is the number of source bytes read.
@@ -71,6 +72,7 @@ type Completion struct {
 // arrays then point to the next element, and object names use an empty final
 // pointer component until a colon is entered. Incomplete strings with unfinished
 // escapes retain their encoded content. Parsing stops at the first syntax error.
+// Call EscapeForShell(true) on the reader to accept shell-escaped syntax.
 func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 	var c Completion
 	autoWrap := in.wrap == '?'
@@ -131,7 +133,9 @@ func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 			if decoded, err := jsontext.AppendUnquote(nil, string(rest)+`"`); err == nil {
 				c.Token = string(decoded)
 			}
-			c.Closer = string(in.last)
+			if in.last == '"' || in.last == '\'' || in.last == '`' {
+				c.Closer = string(in.last)
+			}
 		case rest[0] == '-' || rest[0] >= '0' && rest[0] <= '9':
 			c.Start = int(in.lastStart)
 			c.Token = string(rest)
@@ -193,6 +197,9 @@ func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 	if c.Start == int(in.lastStart) {
 		c.input = string(in.source)
 	}
+	if autoWrap && depth == 0 && count == 0 && errors.Is(err, io.EOF) {
+		c.rootName = "/" // No scalar has selected a container yet.
+	}
 	closing := make([]byte, 0, len(c.Closer)+depth)
 	closing = append(closing, c.Closer...)
 	for i := depth; i > 0; i-- {
@@ -224,8 +231,8 @@ func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 // a following colon. String-keyed maps suggest key placeholders or the entered
 // name followed by a colon. Key and value suggestions combine the field help,
 // when present, and their JSON Pointer.
-// An empty implicit object also offers an optional opening brace.
 // With Wrap('?'), root string prefixes complete member names for object schemas.
+// An empty automatic root also offers an opening brace with note "open /".
 // A completed object or array returns an empty replacement
 // so shells can finish the current word, alongside container closers.
 // After a completed object name and trailing trivia, only its missing colon is suggested.
@@ -269,7 +276,7 @@ func (c Completion) Complete(s any, completions map[string]string) {
 	}
 
 	if c.canClose {
-		if c.Wrap == '{' && c.Pointer == "/" && len(c.Keys) == 0 {
+		if c.Wrap == 0 && c.rootName == "/" && completionObject(root) {
 			completions["{"] = "open /"
 		}
 		c.completeClosers("", completions)
@@ -294,7 +301,7 @@ func (c Completion) completeValueEnd(value string, completions map[string]string
 
 func (c Completion) completeClosers(value string, completions map[string]string) {
 	// A replacement value includes or replaces any quote that was left open.
-	if closer := strings.TrimLeft(c.Closer, `"'`); closer != "" {
+	if closer := strings.TrimLeft(c.Closer, "\"'`"); closer != "" {
 		completions[value+closer[:1]] = c.punctuationNote("close")
 		if len(closer) > 1 {
 			completions[value+closer] = "close /"

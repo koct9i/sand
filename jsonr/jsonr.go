@@ -1,23 +1,26 @@
 // Package jsonr encodes and decodes relaxed JSON using encoding/json/v2.
 //
-// In addition to standard JSON, decoding accepts //, /* */, and # comments,
-// optional and trailing commas in objects and arrays, single-quoted strings, and
-// bare strings matching [A-Za-z_$][A-Za-z0-9_$]*. The tokens true, false, and null
-// retain their JSON meanings; object names with those spellings require quotes.
-// Wrap('?') opts into inferring outer object braces from a root key and colon.
-// Outside strings, structural punctuation ({}[]:,) may be backslash-escaped
-// for shell completion. The backslashes are discarded while reading tokens.
-// Single-quoted strings use JSON escapes and additionally allow \'. All other
-// JSON syntax and the validation and Go value semantics of encoding/json/v2
-// are preserved.
+// In addition to standard JSON, decoding accepts // and /* */ comments,
+// optional and trailing commas in objects and arrays, single- and backtick-quoted
+// strings, and bare strings with punctuation and backslash escapes, such as
+// a/b, hello\ world, 1.5s, and -1Mi. JSON numbers and the keywords true, false,
+// and null require quotes or escapes when used as string values. Object names
+// may use reserved words without quotes.
+// Wrap('?') infers an object or array from the first scalar and following token.
+// EscapeForShell(true) also accepts backslash-escaped syntax for shell input.
+// Quoted strings use JSON escapes, allow escaping their matching delimiter,
+// and support backslash line continuations.
+// All other JSON syntax and the validation and Go value semantics of
+// encoding/json/v2 are preserved.
 //
 // Encoding omits commas between elements and members, and omits quotes from
 // strings accepted as bare strings when their encoded content is at most 256
-// bytes. Compact output uses spaces as separators. Other strings remain
-// double-quoted. Comments, quote styles, and trailing commas are not preserved
-// through a round trip.
+// bytes. Compact output uses spaces as separators. Other strings, including
+// strings containing escapes, remain double-quoted. Comments, quote styles, and
+// trailing commas are not preserved through a round trip.
 // Both encoding/json/v2 and encoding/json/jsontext options are accepted.
-// Decoder error byte offsets refer to the relaxed source.
+// Decoder error byte offsets refer to the relaxed source; positions inside
+// rewritten strings may be approximate.
 package jsonr
 
 import (
@@ -48,9 +51,9 @@ func Unmarshal(in []byte, out any, opts ...json.Options) error {
 const maxUnquotedStringBytes = 256
 
 // RelaxedWriter converts valid JSON to relaxed JSON, omitting commas and
-// unquoting bare strings with at most 256 bytes of encoded content. It does not
-// validate syntax. Short strings may be buffered across writes; complete JSON
-// values need no additional flush.
+// unquoting strings that need no escapes and have at most 256 bytes of content.
+// It does not validate syntax. Short strings may be buffered across writes;
+// complete JSON values need no additional flush.
 type RelaxedWriter struct {
 	out      io.Writer
 	buf      []byte
@@ -100,9 +103,9 @@ func (w *RelaxedWriter) appendString(out, p []byte) ([]byte, []byte) {
 				out = append(out, '"')
 			} else {
 				w.str = append(w.str, '"')
-				decoded, err := jsontext.AppendUnquote(out, w.str)
-				if err == nil && isBareString(decoded[len(out):]) {
-					out = decoded
+				content := w.str[1 : len(w.str)-1]
+				if isBareString(content) {
+					out = append(out, content...)
 				} else {
 					out = append(out, w.str...)
 				}
@@ -152,16 +155,18 @@ func (w *RelaxedWriter) appendRelaxed(out, p []byte) []byte {
 }
 
 // RelaxedReader transforms JSON tokens without syntax validation.
-// With Wrap('?'), a root string followed by ':' starts an implicit object.
+// With Wrap('?'), a root scalar followed by another token starts an implicit
+// object for ':', or an array otherwise. A lone scalar remains unwrapped.
 // Whitespace and comments between tokens are discarded.
 type RelaxedReader struct {
 	in   *bufio.Reader
 	buf  []byte
 	last byte
 	err  error
-	// Wrap input with "[]" or "{}"; '?' enables object autodetection.
-	wrap     byte
-	openWrap bool // Leave an implicit container open at EOF for completion.
+	// Wrap input with "[]" or "{}"; '?' enables container autodetection.
+	wrap         byte
+	openWrap     bool // Leave an implicit container open at EOF for completion.
+	shellEscapes bool // Accept backslash-escaped syntax for shell input.
 	// Shift from input to output at the start of last token.
 	lastShift int64
 	lastStart int64 // Source byte offset at the start of the last token.
@@ -213,16 +218,11 @@ func (r *RelaxedReader) SourceError(err error) error {
 	switch e := err.(type) {
 	case *jsontext.SyntacticError:
 		copy := *e
-		if r.err == io.EOF && copy.ByteOffset == r.outOffset {
-			// EOF follows any discarded trailing trivia.
-			copy.ByteOffset = r.inOffset
-		} else {
-			copy.ByteOffset -= r.lastShift
-		}
+		copy.ByteOffset = r.sourceOffset(copy.ByteOffset)
 		return &copy
 	case *json.SemanticError:
 		copy := *e
-		copy.ByteOffset -= r.lastShift
+		copy.ByteOffset = r.sourceOffset(copy.ByteOffset)
 		copy.Err = r.SourceError(e.Err)
 		return &copy
 	default:
@@ -230,14 +230,34 @@ func (r *RelaxedReader) SourceError(err error) error {
 	}
 }
 
+func (r *RelaxedReader) sourceOffset(offset int64) int64 {
+	if offset == r.outOffset {
+		return r.inOffset // Include any discarded trailing trivia.
+	}
+	// Rewrites within a string can make positions inside that token approximate.
+	return offset - r.lastShift
+}
+
 // Wrap encloses the input in an array ('[') or object ('{'), or detects an
-// implicit object from a root string followed by ':' ('?').
-// Object wrapping is skipped when the first token, after whitespace and
-// comments, is already '{'. Array wrapping always adds an outer array.
+// implicit object or array from the first scalar and following token ('?').
+// A following ':' selects an object; another token selects an array. A lone
+// scalar, initial container, or initial punctuation remains unwrapped.
+// Explicit array and object wrapping always add an outer container.
 // Call it before reading; zero disables wrapping and autodetection.
 // Wrap returns r so it can be chained with NewRelaxedReader.
 func (r *RelaxedReader) Wrap(wrap byte) *RelaxedReader {
 	r.wrap = wrap
+	return r
+}
+
+// EscapeForShell enables or disables shell escapes in the input.
+// It unescapes backslashes before {}[]:, single and double quotes, and backslashes.
+// One shell escape layer is removed before parsing relaxed JSON, including
+// inside strings and comments, in the same streaming pass.
+// Call it before reading; shell escapes are disabled by default.
+// EscapeForShell returns r so it can be chained with NewRelaxedReader and Wrap.
+func (r *RelaxedReader) EscapeForShell(enabled bool) *RelaxedReader {
+	r.shellEscapes = enabled
 	return r
 }
 
@@ -246,25 +266,41 @@ func (r *RelaxedReader) emit(b ...byte) {
 	r.outOffset += int64(len(b))
 }
 
-// peek recognizes escaped punctuation without consuming either source byte.
+// peek treats escaped punctuation as syntax when shell escapes are enabled.
 func (r *RelaxedReader) peek() (byte, error) {
 	b, err := r.in.Peek(1)
 	if err != nil {
 		return 0, err
 	}
 	c := b[0]
-	if c == '\\' {
-		if pair, err := r.in.Peek(2); err == nil {
-			switch pair[1] {
-			case '{', '}', '[', ']', ':', ',':
-				return pair[1], nil
-			}
+	if c == '\\' && r.shellEscapes {
+		if pair, err := r.in.Peek(2); err == nil && isShellSyntax(pair[1]) {
+			return pair[1], nil
 		}
 	}
 	return c, nil
 }
 
+func isShellSyntax(c byte) bool {
+	switch c {
+	case '{', '}', '[', ']', ':', ',', '"', '\'', '\\':
+		return true
+	}
+	return false
+}
+
+// readByte consumes the same shell escape layer recognized by peek.
 func (r *RelaxedReader) readByte() (byte, error) {
+	c, err := r.readRawByte()
+	if err == nil && c == '\\' && r.shellEscapes {
+		if b, err := r.in.Peek(1); err == nil && isShellSyntax(b[0]) {
+			return r.readRawByte()
+		}
+	}
+	return c, err
+}
+
+func (r *RelaxedReader) readRawByte() (byte, error) {
 	b, err := r.in.ReadByte()
 	if err == nil {
 		r.inOffset++
@@ -279,8 +315,9 @@ func (r *RelaxedReader) fill() error {
 	if ok, err := r.trivia(); ok || err != nil {
 		return err
 	}
-	if r.outOffset == 0 && r.wrap == '[' {
-		r.emit('[')
+	if r.outOffset == 0 && (r.wrap == '[' || r.wrap == '{') {
+		r.emit(r.wrap)
+		r.last = r.wrap
 		return nil
 	}
 	c, err := r.peek()
@@ -294,91 +331,69 @@ func (r *RelaxedReader) fill() error {
 		return nil
 	}
 	startShift := r.outOffset - r.inOffset
-	maybeObject := r.outOffset == 0 && r.wrap == '?'
-	if maybeObject {
+	maybeWrap := r.outOffset == 0 && r.wrap == '?'
+	if maybeWrap {
 		r.wrap = 0 // Record only the container actually inferred below.
 	}
-	stringToken := false
+	scalar := false
 	r.lastStart = r.inOffset
 	if r.capture {
 		r.source = r.source[:0]
 	}
-	b, err := r.readByte()
+	_, err = r.readByte()
 	if err != nil {
 		return err
 	}
 	r.lastShift = startShift
-	if b != c {
-		// peek recognized escaped punctuation. Consume the punctuation too,
-		// counting both source bytes for offsets and completion replacements.
-		r.readByte() // already peeked
-	}
 	switch c {
-	case '{':
-		if r.outOffset == 0 && r.wrap == '{' {
-			r.wrap = 0
-		}
-		r.emit(c)
-	case '[', '}', ']', ':':
+	case '{', '[', '}', ']', ':':
 		r.emit(c)
 	case ',':
 		err = r.comma()
-	case '"', '\'':
-		stringToken = true
+	case '"', '\'', '`':
+		scalar = true
 		err = r.string(c)
 	default:
-		// Leave room for an implicit object opener and the opening quote.
-		r.buf = append(r.buf, 0, 0, c)
-		for {
-			var next byte
-			next, err = r.peek()
-			if err != nil || isDelimiter(next) {
-				break
-			}
-			r.readByte() // already peeked
-			r.buf = append(r.buf, next)
-		}
-		b := r.buf[2:]
-		r.buf = r.buf[:0]
-		if isBareString(b) {
-			stringToken = true
-			r.startString()
-			r.emit(b...)
-			r.emit('"')
-		} else {
-			r.emit(b...)
-		}
+		scalar = true
+		err = r.bare(c)
 	}
 	r.last = c
-	if maybeObject && stringToken && err == nil {
-		err = r.detectObject()
+	if maybeWrap && scalar && err == nil {
+		err = r.detectWrap()
 	}
 	return err
 }
 
-// detectObject checks the token after a root string before releasing its buffer.
-// A colon identifies an object member; otherwise the string remains a root value.
-func (r *RelaxedReader) detectObject() error {
+// detectWrap chooses an object for a following colon, or an array otherwise.
+func (r *RelaxedReader) detectWrap() error {
+	next, err := r.peekAfterTrivia()
+	if err != nil {
+		return err
+	}
+	r.wrap = '['
+	if next == ':' {
+		r.wrap = '{'
+	}
+	r.buf = append(r.buf, 0)
+	copy(r.buf[1:], r.buf)
+	r.buf[0] = r.wrap
+	r.outOffset++
+	r.lastShift++
+	return nil
+}
+
+// peekAfterTrivia discards whitespace and comments before peeking at the next token.
+func (r *RelaxedReader) peekAfterTrivia() (byte, error) {
 	for {
 		ok, err := r.trivia()
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if !ok {
 			break
 		}
 	}
-	if next, err := r.peek(); err != nil {
-		return err
-	} else if next == ':' {
-		r.buf = append(r.buf, 0)
-		copy(r.buf[1:], r.buf)
-		r.buf[0] = '{'
-		r.outOffset++
-		r.lastShift++
-		r.wrap = '{'
-	}
-	return nil
+	return r.peek()
 }
 
 func (r *RelaxedReader) needsComma(next byte) bool {
@@ -417,16 +432,8 @@ func (r *RelaxedReader) comma() error {
 	return err
 }
 
-func (r *RelaxedReader) startString() {
-	if r.outOffset == 0 && r.wrap == '{' {
-		r.emit('{')
-		r.lastShift++
-	}
-	r.emit('"')
-}
-
 func (r *RelaxedReader) string(quote byte) error {
-	r.startString()
+	r.emit('"')
 	for {
 		c, err := r.readByte()
 		if err != nil {
@@ -442,18 +449,113 @@ func (r *RelaxedReader) string(quote byte) error {
 				r.emit('\\')
 				return err
 			}
-			if quote == '\'' && next == '\'' {
-				r.emit('\'')
+			if next == '\n' || next == '\r' {
+				// A backslash continues the string across a physical line ending.
+				if next == '\r' {
+					if c, err := r.peek(); err == nil && c == '\n' {
+						r.readByte() // Treat CRLF as one line ending.
+					}
+				}
+				continue
+			}
+			if quote != '"' && next == quote {
+				r.emit(next)
 			} else {
 				r.emit('\\', next)
 			}
-		case c == '"': // unescaped double quote in a single-quoted string
+		case c == '"': // An unescaped double quote inside another quote style.
 			r.emit('\\')
 			r.emit('"')
 		default:
 			r.emit(c)
 		}
 	}
+}
+
+// bare buffers a token until its type is known. Escapes and a following colon
+// force string type, so keywords and numbers can be escaped values or bare names.
+func (r *RelaxedReader) bare(c byte) error {
+	// Leave room for an implicit object opener and the opening quote.
+	r.buf = append(r.buf, 0, 0)
+	escaped, unfinished := false, false
+	var err error
+	for {
+		if c == '\\' {
+			escaped = true
+			if err = r.bareEscape(); err != nil {
+				unfinished = true
+				break
+			}
+		} else {
+			r.buf = append(r.buf, c)
+		}
+		c, err = r.peek()
+		if err != nil || isDelimiter(c) {
+			break
+		}
+		if c == '/' {
+			if pair, peekErr := r.in.Peek(2); peekErr == nil && (pair[1] == '/' || pair[1] == '*') {
+				break
+			}
+		}
+		if c, err = r.readByte(); err != nil {
+			break
+		}
+	}
+	end := len(r.buf)
+	b := r.buf[2:end]
+	stringToken := escaped || isBareString(b)
+	if !stringToken && err == nil {
+		// A colon makes even a reserved word a name. Keep its source spelling,
+		// and preserve the token's offset while consuming any trailing trivia.
+		shift := r.lastShift
+		c, err = r.peekAfterTrivia()
+		r.lastShift = shift
+		stringToken = err == nil && c == ':'
+	}
+	// Trivia may have buffered an unfinished block comment after the token.
+	b, tail := r.buf[2:end], r.buf[end:]
+	r.buf = r.buf[:0]
+	if stringToken {
+		r.emit('"')
+		r.emit(b...)
+		if !unfinished {
+			r.emit('"')
+		}
+	} else {
+		r.emit(b...)
+	}
+	r.buf = append(r.buf, tail...)
+	return err
+}
+
+// bareEscape quotes the next source character literally, except for Unicode
+// escapes. Preserve those for jsontext to validate, including surrogate pairs.
+func (r *RelaxedReader) bareEscape() error {
+	c, err := r.readByte()
+	if err != nil {
+		r.buf = append(r.buf, '\\')
+		return err
+	}
+	switch {
+	case c == 'u':
+		r.buf = append(r.buf, '\\', 'u')
+		for range 4 {
+			c, err := r.readByte()
+			if err != nil {
+				return err
+			}
+			r.buf = append(r.buf, c)
+		}
+	case c == '"' || c == '\\':
+		r.buf = append(r.buf, '\\', c)
+	case c < 0x20:
+		const hex = "0123456789abcdef"
+		r.buf = append(r.buf, '\\', 'u', '0', '0', hex[c>>4], hex[c&15])
+	default:
+		r.buf = append(r.buf, c)
+	}
+	return nil
 }
 
 // trivia discards one whitespace byte or comment. needsComma keeps adjacent
@@ -466,14 +568,11 @@ func (r *RelaxedReader) trivia() (bool, error) {
 	switch {
 	case isSpace(c):
 		r.readByte()
-	case c == '#':
-		r.readByte()
-		err = r.lineComment()
 	case c == '/':
 		prefix, peekErr := r.in.Peek(2)
 		if peekErr != nil {
 			if peekErr == io.EOF {
-				return false, nil // let jsontext reject the lone slash
+				return false, nil // A lone slash is a bare string.
 			}
 			return false, peekErr
 		}
@@ -542,27 +641,65 @@ func (r *RelaxedReader) lineComment() error {
 
 func isDelimiter(c byte) bool {
 	return isSpace(c) || c == '{' || c == '}' || c == '[' || c == ']' ||
-		c == ',' || c == ':' || c == '"' || c == '\'' || c == '/' || c == '#'
+		c == ',' || c == ':' || c == '"' || c == '\'' || c == '`'
 }
 
 func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
+// isBareString reports whether b is a simple-value needing no quotes or escapes.
 func isBareString(b []byte) bool {
 	switch string(b) {
 	case "true", "false", "null":
 		return false
 	}
-	return isIdentifier(b)
-}
-
-func isIdentifier(b []byte) bool {
-	for i, c := range b {
-		if c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9' {
-			continue
-		}
+	if len(b) == 0 || isNumber(b) {
 		return false
 	}
-	return len(b) > 0
+	for i, c := range b {
+		if c < 0x20 || isDelimiter(c) || c == '\\' ||
+			c == '/' && i+1 < len(b) && (b[i+1] == '/' || b[i+1] == '*') {
+			return false
+		}
+	}
+	return true
+}
+
+// isNumber matches the specification's complete parsable-number grammar:
+// [+-]?[0-9]*\.?[0-9]+([Ee][+-]?[0-9]+)?.
+// This detects reserved words; jsontext still validates JSON number syntax.
+func isNumber(b []byte) bool {
+	i := 0
+	if len(b) > 0 && (b[0] == '+' || b[0] == '-') {
+		i++
+	}
+	start := i
+	for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+		i++
+	}
+	if i < len(b) && b[i] == '.' {
+		i++
+		start = i
+		for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+			i++
+		}
+	}
+	if i == start {
+		return false
+	}
+	if i < len(b) && (b[i] == 'e' || b[i] == 'E') {
+		i++
+		if i < len(b) && (b[i] == '+' || b[i] == '-') {
+			i++
+		}
+		start = i
+		for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+			i++
+		}
+		if i == start {
+			return false
+		}
+	}
+	return i == len(b)
 }
