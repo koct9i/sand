@@ -11,11 +11,25 @@ import (
 	"time"
 
 	"github.com/koct9i/sand/cli"
+	"github.com/koct9i/sand/jsonr"
 )
 
 const (
 	defaultFields = "id,name"
 	jsonFormat    = "json"
+)
+
+type byteSize uint64
+
+var serviceJSONOptions = json.JoinOptions(
+	json.WithMarshalers(json.JoinMarshalers(
+		jsonr.SizeMarshalFunc[byteSize](),
+		jsonr.DurationMarshalFunc(),
+	)),
+	json.WithUnmarshalers(json.JoinUnmarshalers(
+		jsonr.SizeUnmarshalFunc[byteSize](),
+		jsonr.DurationUnmarshalFunc(),
+	)),
 )
 
 // NewCommand demonstrates suggestions and completion callbacks for flags and positional arguments.
@@ -30,9 +44,9 @@ Examples:
   sand example completion --format json --port 8081 --size 2MiB --tag blue,red
   sand example completion --enabled=true --color=false --delay 5s
   sand example completion --fields=id,name
-  sand example completion --config='{name:demo,enabled:true}'
+  sand example completion --config='{name:demo,enabled:true,size:2Mi,delay:250ms}'
   sand example completion arguments staging 3 api worker
-  sand example completion json name:demo 'server:{host:localhost port:8080}'
+  sand example completion json name:demo size:2Mi delay:250ms 'server:{host:localhost port:8080}'
   sand example completion json 'children:{api:{children:{worker:{enabled:true}}}}'`,
 		Flags: []cli.Flag{
 			&cli.StringFlag{
@@ -78,7 +92,7 @@ Examples:
 			},
 			&cli.RelaxedJSONFlag[serviceConfig]{
 				Name: "config", Usage: "Service configuration as relaxed `JSON`", Destination: &config,
-				Config: cli.RelaxedJSONConfig{Options: []json.Options{json.RejectUnknownMembers(true)}},
+				Config: cli.RelaxedJSONConfig{Options: []json.Options{serviceJSONOptions, json.RejectUnknownMembers(true)}},
 			},
 			&struct {
 				cli.StringFlag
@@ -98,8 +112,8 @@ Examples:
 				"port":    command.Int("port"),
 				"enabled": command.Bool("enabled"),
 				"color":   command.Bool("color"),
-				"delay":   command.Duration("delay").String(),
-				"size":    command.Uint64("size"),
+				"delay":   command.Duration("delay"),
+				"size":    byteSize(command.Uint64("size")),
 				"ratio":   command.Float64("ratio"),
 				"tags":    command.StringSlice("tag"),
 				"fields":  fields,
@@ -158,6 +172,8 @@ type serverConfig struct {
 type serviceConfig struct {
 	Name     string                   `json:"name" help:"Service name"`
 	Enabled  bool                     `json:"enabled" help:"Enable the service"`
+	Size     byteSize                 `json:"size,omitzero" help:"Service size in bytes"`
+	Delay    time.Duration            `json:"delay,omitzero" help:"Service delay"`
 	Server   serverConfig             `json:"server" help:"Server settings"`
 	Tags     []string                 `json:"tags" help:"Service tags"`
 	Children map[string]serviceConfig `json:"children,omitempty" help:"Nested services"`
@@ -172,7 +188,7 @@ func jsonCommand() *cli.Command {
 			&cli.RelaxedJSONArguments[serviceConfig]{
 				Name:        "config",
 				Destination: &config,
-				Options:     []json.Options{json.RejectUnknownMembers(true)},
+				Options:     []json.Options{serviceJSONOptions, json.RejectUnknownMembers(true)},
 			},
 		},
 		Action: func(_ context.Context, command *cli.Command) error {
@@ -210,7 +226,7 @@ func commaSeparated(candidates map[string]string) cli.CompleteFunc {
 }
 
 func writeJSON(writer io.Writer, value any) error {
-	if err := json.MarshalWrite(writer, value, json.Deterministic(true), jsontext.WithIndent("  ")); err != nil {
+	if err := json.MarshalWrite(writer, value, serviceJSONOptions, json.Deterministic(true), jsontext.WithIndent("  ")); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintln(writer)

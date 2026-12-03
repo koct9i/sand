@@ -11,7 +11,7 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
-// RelaxedJSONConfig supplies decoder and completion options for a RelaxedJSONFlag.
+// RelaxedJSONConfig supplies encoding, decoding, and completion options for a RelaxedJSONFlag.
 type RelaxedJSONConfig struct {
 	Options []json.Options `json:"-"`
 }
@@ -42,6 +42,11 @@ func (*RelaxedJSONFlag[T]) TypeName() string { return "json" }
 
 func (f *RelaxedJSONFlag[T]) String() string { return cli.FlagStringer(f) }
 
+// GetValue formats the default using the flag's configured JSON options.
+func (f *RelaxedJSONFlag[T]) GetValue() string {
+	return (relaxedJSONValue[T]{options: f.Config.Options}).ToString(f.Value)
+}
+
 func (f *RelaxedJSONFlag[T]) Complete(_ context.Context, c *Completion) {
 	completeRelaxedJSON[T](c, c.Input, f.Config.Options, true)
 }
@@ -62,8 +67,8 @@ func (relaxedJSONValue[T]) Create(value T, dst *T, config RelaxedJSONConfig) cli
 	return &relaxedJSONValue[T]{val: dst, options: config.Options}
 }
 
-func (relaxedJSONValue[T]) ToString(value T) string {
-	encoded, err := jsonr.Marshal(value, json.Deterministic(true))
+func (v relaxedJSONValue[T]) ToString(value T) string {
+	encoded, err := jsonr.Marshal(value, json.Deterministic(true), json.JoinOptions(v.options...))
 	if err != nil {
 		return fmt.Sprintf("<invalid JSON: %v>", err)
 	}
@@ -81,11 +86,14 @@ func (v *relaxedJSONValue[T]) Set(input string) error {
 }
 
 func (v *relaxedJSONValue[T]) String() string {
-	if v == nil || v.val == nil {
-		var zero T
-		return (relaxedJSONValue[T]{}).ToString(zero)
+	var value T
+	if v == nil {
+		return (relaxedJSONValue[T]{}).ToString(value)
 	}
-	return v.ToString(*v.val)
+	if v.val != nil {
+		value = *v.val
+	}
+	return v.ToString(value)
 }
 
 func (v *relaxedJSONValue[T]) Get() any {

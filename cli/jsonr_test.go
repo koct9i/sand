@@ -541,6 +541,37 @@ func TestRelaxedJSONFlagDefaultsAndReplacement(t *testing.T) {
 	}
 }
 
+func TestRelaxedJSONFlagMarshalOptions(t *testing.T) {
+	type config struct {
+		Size  uint64        `json:"size"`
+		Delay time.Duration `json:"delay"`
+	}
+	flag := &cli.RelaxedJSONFlag[config]{
+		Name: "config", Value: config{Size: 1024, Delay: time.Second},
+		Config: cli.RelaxedJSONConfig{Options: []json.Options{
+			json.WithMarshalers(json.JoinMarshalers(jsonr.SizeMarshalFunc[uint64](), jsonr.DurationMarshalFunc())),
+			json.WithUnmarshalers(json.JoinUnmarshalers(jsonr.SizeUnmarshalFunc[uint64](), jsonr.DurationUnmarshalFunc())),
+		}},
+	}
+	const wantDefault = `{size:1KiB delay:1s}`
+	if got := flag.GetValue(); got != wantDefault {
+		t.Fatalf("default = %q, want %q", got, wantDefault)
+	}
+	if help := flag.String(); !strings.Contains(help, wantDefault) {
+		t.Fatalf("help = %q, want formatted default %q", help, wantDefault)
+	}
+	root := &cli.Command{Name: "sand", Writer: io.Discard, ErrWriter: io.Discard, Flags: []cli.Flag{flag}}
+	if err := root.Run(t.Context(), []string{"sand", "--config", "size:2Mi delay:250ms"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := flag.Get(); got != (config{Size: 2 << 20, Delay: 250 * time.Millisecond}) {
+		t.Fatalf("parsed value = %+v", got)
+	}
+	if got := flag.GetValue(); got != wantDefault {
+		t.Fatalf("default after parsing = %q, want %q", got, wantDefault)
+	}
+}
+
 func TestRelaxedJSONFlagFailedDecodePreservesValue(t *testing.T) {
 	initial := jsonrConfig{Name: "default", ByName: map[string]jsonrServer{"main": {Host: "original"}}}
 	var got jsonrConfig

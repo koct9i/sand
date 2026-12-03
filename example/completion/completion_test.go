@@ -42,6 +42,7 @@ func TestCompletionExamples(t *testing.T) {
 		{"inherited json flag key choices", "bash", []string{"arguments", "--config", "\\{"}, map[string]string{
 			"\\{children:": "Nested services /children", "\\{enabled:": "Enable the service /enabled", "\\{name:": "Service name /name",
 			"\\{server:": "Server settings /server", "\\{tags:": "Service tags /tags", "\\{}": "close /",
+			"\\{size:": "Service size in bytes /size", "\\{delay:": "Service delay /delay",
 		}},
 		{"inherited json flag matching key", "bash", []string{"arguments", "--config", "\\{c"}, map[string]string{
 			"\\{children": "", "\\{children:": "Nested services /children",
@@ -95,6 +96,8 @@ func TestCompletionExamples(t *testing.T) {
 		{"bash json trailing colon", "bash", []string{"json", "server", ":"}, map[string]string{":{": "Server settings /server", ":{}": "close /server/", ":{host:": "Server host /server/host", ":{port:": "Server port /server/port"}},
 		{"bash json object", "bash", []string{"json", "server", ":", ""}, map[string]string{"{": "Server settings /server", "{}": "close /server/", "{host:": "Server host /server/host", "{port:": "Server port /server/port"}},
 		{"json boolean", "fish", []string{"json", "enabled:"}, map[string]string{"enabled:true": "Enable the service /enabled", "enabled:false": "Enable the service /enabled"}},
+		{"json quantity", "fish", []string{"json", "size:2Mi"}, map[string]string{"size:2Mi": "Service size in bytes /size"}},
+		{"json duration", "fish", []string{"json", "delay:250ms"}, map[string]string{"delay:250ms": "Service delay /delay"}},
 		{"json slice", "fish", []string{"json", "tags:"}, map[string]string{"tags:[": "Service tags /tags", "tags:null": "Service tags /tags"}},
 		{"finished json slice", "bash", []string{"json", "tags", ":", "[]"}, map[string]string{"[]": ""}},
 		{"json string prefix", "fish", []string{"json", "server:{host:localhost"}, map[string]string{"server:{host:localhost": "Server host /server/host"}},
@@ -122,12 +125,14 @@ func TestCompletionExamples(t *testing.T) {
 		}},
 		{"recursive json closer at next word", "fish", []string{"json", "children:{api:{children:{worker:{enabled:true", ""}, map[string]string{
 			"children:": "Nested services /children/api/children/worker/children", "name:": "Service name /children/api/children/worker/name", "server:": "Server settings /children/api/children/worker/server", "tags:": "Service tags /children/api/children/worker/tags", "}": "close /children/api/children/worker/", "}}}}": "close /",
+			"size:": "Service size in bytes /children/api/children/worker/size", "delay:": "Service delay /children/api/children/worker/delay",
 		}},
 		{"recursive json close server", "bash", []string{"json", "children", ":", `\{a`, ":", `\{server`, ":", `\{host`, ":", "a", "port", ":", "0", ""}, map[string]string{
 			"}": "close /children/a/server/", "}}}": "close /",
 		}},
 		{"recursive json after closing server", "bash", []string{"json", "children", ":", `\{a`, ":", `\{server`, ":", `\{host`, ":", "a", "port", ":", "0", "}", ""}, map[string]string{
 			"children:": "Nested services /children/a/children", "enabled:": "Enable the service /children/a/enabled", "name:": "Service name /children/a/name", "tags:": "Service tags /children/a/tags", "}": "close /children/a/", "}}": "close /",
+			"size:": "Service size in bytes /children/a/size", "delay:": "Service delay /children/a/delay",
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -180,7 +185,7 @@ func TestExampleCommands(t *testing.T) {
 			args: []string{"--format", "yaml", "--port", "8081", "--enabled", "--no-color", "--delay", "5s", "--size", "2MiB", "--ratio", "0.5", "--tag", "blue,red", "--fields=id,status"},
 			want: map[string]any{
 				"format": "yaml", "port": float64(8081), "enabled": true, "color": false,
-				"delay": "5s", "size": float64(2 << 20), "ratio": 0.5, "tags": []any{"blue", "red"}, "fields": "id,status",
+				"delay": "5s", "size": "2MiB", "ratio": 0.5, "tags": []any{"blue", "red"}, "fields": "id,status",
 			},
 		},
 		{name: "optional value", args: []string{"--fields"}, want: map[string]any{"fields": "id,name"}},
@@ -197,12 +202,39 @@ func TestExampleCommands(t *testing.T) {
 			}},
 		},
 		{
+			name: "json flag quantity and duration", args: []string{"--config={size:2097152 delay:0.25s}"},
+			want: map[string]any{"config": map[string]any{
+				"name": "", "enabled": false, "size": "2MiB", "delay": "250ms",
+				"server": map[string]any{"host": "", "port": float64(0)}, "tags": []any{},
+			}},
+		},
+		{
+			name: "implicit json flag quantity and duration", args: []string{"--config=size:1.5Mi delay:1m30s"},
+			want: map[string]any{"config": map[string]any{
+				"name": "", "enabled": false, "size": "1536KiB", "delay": "1m30s",
+				"server": map[string]any{"host": "", "port": float64(0)}, "tags": []any{},
+			}},
+		},
+		{
 			name: "arguments", args: []string{"arguments", "staging", "3", "api", "worker"},
 			want: map[string]any{"environment": "staging", "replicas": float64(3), "services": []any{"api", "worker"}},
 		},
 		{
 			name: "json", args: []string{"json", "name:demo", "enabled:true", "server:{host:localhost port:8080}"},
 			want: map[string]any{"name": "demo", "enabled": true, "server": map[string]any{"host": "localhost", "port": float64(8080)}},
+		},
+		{
+			name: "json quantity and duration", args: []string{"json", "size:2Mi", "delay:250ms"},
+			want: map[string]any{"size": "2MiB", "delay": "250ms"},
+		},
+		{
+			name: "recursive json quantity and duration", args: []string{"json", "children:{worker:{size:1Gi delay:5s}}"},
+			want: map[string]any{"children": map[string]any{
+				"worker": map[string]any{
+					"name": "", "enabled": false, "size": "1GiB", "delay": "5s",
+					"server": map[string]any{"host": "", "port": float64(0)}, "tags": []any{},
+				},
+			}},
 		},
 		{
 			name: "recursive json", args: []string{"json", "children:{api:{children:{worker:{enabled:true}}}}"},
@@ -238,5 +270,21 @@ func TestExampleCommands(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExampleCommandsRejectInvalidUnits(t *testing.T) {
+	for _, args := range [][]string{
+		{"--config=size:100m"}, {"--config=delay:1d"},
+		{"json", "size:-1Ki"}, {"json", "delay:123"},
+	} {
+		root := &cli.Command{
+			Name: "sand", Writer: io.Discard, ErrWriter: io.Discard,
+			ExitErrHandler: func(context.Context, *cli.Command, error) {},
+			Commands:       []*cli.Command{completion.NewCommand()},
+		}
+		if err := root.Run(t.Context(), append([]string{"sand", "completion"}, args...)); err == nil {
+			t.Errorf("accepted invalid quantity or duration in %q", args)
+		}
 	}
 }
