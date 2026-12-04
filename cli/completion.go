@@ -37,6 +37,12 @@ type Suggestion struct {
 type ValueCompletion struct {
 	Completion  CompleteFunc
 	Suggestions []Suggestion
+	// SetForComplete applies values from completion input as they are encountered.
+	SetForComplete bool
+}
+
+func (v *ValueCompletion) IsSetForComplete() bool {
+	return v.SetForComplete
 }
 
 func (v *ValueCompletion) Complete(ctx context.Context, completion *Completion) {
@@ -111,7 +117,8 @@ type Completion struct {
 
 // MakeCompletion resolves the active command and handler, then collects candidates.
 // words excludes the executable; append an empty word when completing after a space.
-// During resolution flag and argument values are not parsed, actions are not called.
+// Flags and single-word arguments with SetForComplete enabled are parsed before
+// the handler runs; other values stay unparsed. Actions are not called.
 // Output suggestions are sorted in alphabetical order.
 func MakeCompletion(ctx context.Context, root *Command, shell string, words []string, debug io.Writer) *Completion {
 	s := &Completion{
@@ -359,8 +366,8 @@ func (s *Completion) flagsEnabled() bool {
 	return !s.StopFlags && !s.Command.SkipFlagParsing && (s.Command.StopOnNthArg == nil || len(s.Positional) < *s.Command.StopOnNthArg)
 }
 
-// parseWords walks only the words before the cursor. It identifies the current word's
-// handler without setting flags, parsing values, or running hooks.
+// parseWords walks only the words before the cursor and identifies the current
+// word's handler. It parses opted-in values without running actions.
 func (s *Completion) parseWords() {
 	// FIXME: Honor Command.DefaultCommand when resolving flags and arguments, or
 	// document that completion does not support the normal parser's default routing.
@@ -418,6 +425,7 @@ func (s *Completion) parseWords() {
 			}
 		}
 		s.Positional = append(s.Positional, word)
+		s.setArgumentValue(word)
 	}
 
 	if s.Pending != nil {
@@ -522,6 +530,30 @@ func (s *Completion) setFlagValue(flag Flag, name, value string) {
 		value = "true"
 	}
 	s.FlagValues[flag.Names()[0]] = value
+	if config, ok := flag.(interface{ IsSetForComplete() bool }); ok && config.IsSetForComplete() {
+		if err := flag.Set(name, value); err != nil {
+			s.Debug("completion: cannot set flag=%q value=%q: %v\n", name, value, err)
+		}
+	}
+}
+
+func (s *Completion) setArgumentValue(value string) {
+	position := len(s.Positional) - 1
+	for _, argument := range s.Command.Arguments {
+		count := argumentMax(argument)
+		if count == 1 && position == 0 {
+			if config, ok := argument.(interface{ IsSetForComplete() bool }); ok && config.IsSetForComplete() {
+				if _, err := argument.Parse([]string{value}); err != nil {
+					s.Debug("completion: cannot set argument=%q value=%q: %v\n", argument.Usage(), value, err)
+				}
+			}
+			return
+		}
+		if count <= 0 || position < count {
+			return
+		}
+		position -= count
+	}
 }
 
 // flag resolves a flag word and optionally records short option values.

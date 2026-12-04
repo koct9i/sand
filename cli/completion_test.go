@@ -613,6 +613,243 @@ func TestCompletionHandlerUsesFlagValues(t *testing.T) {
 	}
 }
 
+func TestCompletionSetsOptedInFlags(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		words  []string
+		optIn  bool
+		preset string
+		want   string
+		set    bool
+	}{
+		{"opted in", []string{"--profile", "dev", ""}, true, "", "dev", true},
+		{"opted out", []string{"--profile", "dev", ""}, false, "", "default", false},
+		{"inline alias", []string{"-p=dev", ""}, true, "", "dev", true},
+		{"short group", []string{"-vp", "dev", ""}, true, "", "dev", true},
+		{"repeated value", []string{"--profile=old", "-p", "new", ""}, true, "", "new", true},
+		{"empty value", []string{"--profile=", ""}, true, "", "", true},
+		{"missing value", []string{""}, true, "", "default", false},
+		{"pending value", []string{"--profile", ""}, true, "", "default", false},
+		{"cursor inline value", []string{"--profile=dev"}, true, "", "default", false},
+		{"cursor separate value", []string{"--profile", "dev"}, true, "", "default", false},
+		{"completed before cursor", []string{"--profile=old", "-p", "new"}, true, "", "old", true},
+		{"overwrites prior value", []string{"--profile=dev", ""}, true, "existing", "dev", true},
+		{"inherited alias", []string{"build", "-p", "dev", ""}, true, "", "dev", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			profile := "default"
+			flag := &StringFlag{
+				Name: "profile", Aliases: []string{"p"}, Value: "default", Destination: &profile,
+				SetForComplete: tt.optIn,
+				Action: func(context.Context, *Command, string) error {
+					t.Error("flag action ran during completion")
+					return nil
+				},
+			}
+			if tt.preset != "" {
+				if err := flag.Set("profile", tt.preset); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := &Command{
+				Name: "sand", UseShortOptionHandling: true,
+				Flags:    []Flag{flag, &BoolFlag{Name: "verbose", Aliases: []string{"v"}}},
+				Commands: []*Command{{Name: "build"}},
+			}
+			MakeCompletion(t.Context(), root, "bash", tt.words, nil)
+			if profile != tt.want || flag.Get() != tt.want || flag.IsSet() != tt.set {
+				t.Fatalf("profile = %q, flag value = %v, set = %t; want %q, set = %t", profile, flag.Get(), flag.IsSet(), tt.want, tt.set)
+			}
+		})
+	}
+}
+
+func TestCompletionSetsFlagsInTheirCommand(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		local  bool
+		shadow bool
+		words  []string
+		want   string
+	}{
+		{"shadowed root option", false, true, []string{"--profile=root", "build", ""}, "root/child-default"},
+		{"local root option", true, false, []string{"--profile=root", "build", ""}, "root/child-default"},
+		{"separate values", false, true, []string{"--profile=root", "build", "--profile=child", ""}, "root/child"},
+		{"child option", false, true, []string{"build", "--profile=child", ""}, "root-default/child"},
+		{"repeated inherited option", false, false, []string{"--profile=old", "build", "--profile=new", ""}, "new/child-default"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rootProfile, childProfile := "root-default", "child-default"
+			child := &Command{Name: "build", Arguments: []Argument{&StringArgs{
+				Name: "target", Max: -1,
+				Completion: func(_ context.Context, completion *Completion) {
+					completion.Suggest(rootProfile+"/"+childProfile, "")
+				},
+			}}}
+			if tt.shadow {
+				child.Flags = []Flag{&StringFlag{
+					Name: "profile", Value: childProfile, Destination: &childProfile,
+					SetForComplete: true,
+				}}
+			}
+			root := &Command{
+				Name: "sand", Commands: []*Command{child},
+				Flags: []Flag{&StringFlag{
+					Name: "profile", Value: rootProfile, Destination: &rootProfile,
+					Local: tt.local, SetForComplete: true,
+				}},
+			}
+			got := MakeCompletion(t.Context(), root, "bash", tt.words, nil)
+			if !completionOutputMatches(got.Output, map[string]string{tt.want: ""}) {
+				t.Fatalf("completion = %v, want %q", got.Output, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompletionFlagSettingErrors(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		want  int
+		err   bool
+	}{
+		{"42", 42, false},
+		{"invalid", 7, true},
+	} {
+		t.Run(tt.value, func(t *testing.T) {
+			root := &Command{Name: "sand", Flags: []Flag{
+				&IntFlag{Name: "count", Value: 7, SetForComplete: true},
+				&StringFlag{Name: "profile", SetForComplete: true},
+				&cli.IntFlag{Name: "native", Value: 9},
+			}}
+			root.Arguments = []Argument{&StringArgs{Name: "target", Max: -1,
+				Completion: func(_ context.Context, completion *Completion) {
+					completion.Suggest(fmt.Sprintf("%d/%s/%d", root.Int("count"), root.String("profile"), root.Int("native")), "")
+				},
+			}}
+			var diagnostics bytes.Buffer
+			words := []string{"--count=" + tt.value, "--profile=dev", "--native=99", ""}
+			got := MakeCompletion(t.Context(), root, "bash", words, &diagnostics)
+			want := fmt.Sprintf("%d/dev/9", tt.want)
+			if !completionOutputMatches(got.Output, map[string]string{want: ""}) {
+				t.Fatalf("completion = %v, want %q", got.Output, want)
+			}
+			if got.FlagValues["count"] != tt.value {
+				t.Fatalf("raw count = %q, want %q", got.FlagValues["count"], tt.value)
+			}
+			if strings.Contains(diagnostics.String(), `cannot set flag="count"`) != tt.err {
+				t.Fatalf("unexpected flag-setting diagnostics: %s", diagnostics.String())
+			}
+		})
+	}
+}
+
+func TestCompletionSetsOptedInArguments(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		words  []string
+		optIn  bool
+		preset string
+		want   string
+	}{
+		{"opted in", []string{"production", ""}, true, "", "production"},
+		{"opted out", []string{"production", ""}, false, "", "default"},
+		{"cursor value", []string{"production"}, true, "", "default"},
+		{"missing value", []string{""}, true, "", "default"},
+		{"empty value", []string{"", ""}, true, "", ""},
+		{"overwrites prior value", []string{"production", ""}, true, "existing", "production"},
+		{"flag before argument", []string{"--profile", "dev", "production", ""}, true, "", "production"},
+		{"flag completion", []string{"production", "--profile", "de"}, true, "", "production"},
+		{"inline flag completion", []string{"production", "--profile=de"}, true, "", "production"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			target := "default"
+			complete := func(_ context.Context, completion *Completion) {
+				completion.Suggest(target, "")
+			}
+			argument := &StringArg{
+				Name: "target", Value: "default", Destination: &target,
+				SetForComplete: tt.optIn, Completion: complete,
+			}
+			if tt.preset != "" {
+				if _, err := argument.Parse([]string{tt.preset}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := &Command{
+				Name:  "sand",
+				Flags: []Flag{&StringFlag{Name: "profile", Completion: complete}},
+				Arguments: []Argument{
+					argument,
+					&StringArgs{Name: "rest", Max: -1, Completion: complete},
+				},
+			}
+			got := MakeCompletion(t.Context(), root, "fish", tt.words, nil)
+			if target != tt.want || argument.Get() != tt.want {
+				t.Fatalf("target = %q, argument value = %v; want %q", target, argument.Get(), tt.want)
+			}
+			if !completionOutputMatches(got.Output, map[string]string{tt.want: ""}) {
+				t.Fatalf("completion = %v, want %q", got.Output, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompletionArgumentSettingErrors(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		want  int
+		err   bool
+	}{
+		{"42", 42, false},
+		{"invalid", 7, true},
+	} {
+		t.Run(tt.value, func(t *testing.T) {
+			count, target := 7, "default"
+			root := &Command{Name: "sand", Arguments: []Argument{
+				&cli.IntArg{Name: "native", Value: 9},
+				&IntArg{Name: "count", Value: 7, Destination: &count, SetForComplete: true},
+				&StringArg{Name: "target", Destination: &target, SetForComplete: true},
+			}}
+			root.Arguments = append(root.Arguments, &StringArgs{
+				Name: "rest", Max: -1,
+				Completion: func(_ context.Context, completion *Completion) {
+					completion.Suggest(fmt.Sprintf("%d/%d/%s", root.IntArg("native"), count, target), "")
+				},
+			})
+			var diagnostics bytes.Buffer
+			got := MakeCompletion(t.Context(), root, "fish", []string{"99", tt.value, "production", ""}, &diagnostics)
+			want := fmt.Sprintf("9/%d/production", tt.want)
+			if !completionOutputMatches(got.Output, map[string]string{want: ""}) {
+				t.Fatalf("completion = %v, want %q", got.Output, want)
+			}
+			if strings.Contains(diagnostics.String(), `cannot set argument="count"`) != tt.err {
+				t.Fatalf("unexpected argument-setting diagnostics: %s", diagnostics.String())
+			}
+		})
+	}
+}
+
+func TestCompletionSetsArgumentsInTheirCommand(t *testing.T) {
+	rootTarget, childTarget := "root-default", "child-default"
+	root := &Command{
+		Name: "sand",
+		Arguments: []Argument{&StringArg{
+			Name: "target", Destination: &rootTarget, SetForComplete: true,
+		}},
+		Commands: []*Command{{Name: "build", Arguments: []Argument{
+			&StringArg{Name: "target", Destination: &childTarget, SetForComplete: true},
+			&StringArg{Name: "next", Completion: func(_ context.Context, completion *Completion) {
+				completion.Suggest(rootTarget+"/"+childTarget, "")
+			}},
+		}}},
+	}
+	got := MakeCompletion(t.Context(), root, "fish", []string{"build", "production", ""}, nil)
+	if !completionOutputMatches(got.Output, map[string]string{"root-default/production": ""}) {
+		t.Fatalf("completion = %v, want root-default/production", got.Output)
+	}
+}
+
 func TestCompletionReplyPreservesValues(t *testing.T) {
 	root := &cli.Command{
 		Name: "sand",
