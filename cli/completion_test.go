@@ -823,7 +823,8 @@ func TestCompletionArgumentSettingErrors(t *testing.T) {
 			if !completionOutputMatches(got.Output, map[string]string{want: ""}) {
 				t.Fatalf("completion = %v, want %q", got.Output, want)
 			}
-			if strings.Contains(diagnostics.String(), `cannot set argument="count"`) != tt.err {
+			message := fmt.Sprintf("cannot set argument=%q", root.Arguments[1].Usage())
+			if strings.Contains(diagnostics.String(), message) != tt.err {
 				t.Fatalf("unexpected argument-setting diagnostics: %s", diagnostics.String())
 			}
 		})
