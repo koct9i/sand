@@ -87,6 +87,10 @@ type Completion struct {
 	// Pending expects a separate flag value, even if that word looks like a flag or command.
 	Pending   Flag
 	StopFlags bool
+	// FlagValues holds the last completed value for each canonical flag name.
+	// It excludes defaults and the word at the cursor. Values stay unparsed;
+	// bare boolean flags use "true" and inverse boolean flags use "false".
+	FlagValues map[string]string
 
 	// AddPrefix is prepended to completed values by Reply, for example "--output=".
 	AddPrefix string
@@ -113,6 +117,7 @@ func MakeCompletion(ctx context.Context, root *Command, shell string, words []st
 	s := &Completion{
 		Shell:       shell,
 		Words:       slices.Clone(words),
+		FlagValues:  map[string]string{},
 		DebugWriter: debug,
 	}
 	s.Debug("completion: request shell=%q words=%q\n", shell, words)
@@ -365,7 +370,9 @@ func (s *Completion) parseWords() {
 		s.Debug("completion: parse word=%q\n", word)
 		if s.Pending != nil {
 			// A required flag value takes precedence over delimiters and subcommands.
-			s.Debug("completion: consume value=%q for flag=%q\n", word, s.Pending.Names())
+			names := s.Pending.Names()
+			s.Debug("completion: consume value=%q for flag=%q\n", word, names)
+			s.setFlagValue(s.Pending, names[0], word)
 			s.Pending = nil
 			continue
 		}
@@ -378,7 +385,7 @@ func (s *Completion) parseWords() {
 			}
 			if isFlagWord(word) {
 				// Ignore unknown flags so incomplete input can still reach a handler.
-				flag, _, hasValue := s.flag(word)
+				flag, name, value, hasValue := s.flag(word, true)
 				if f, ok := flag.(interface{ bashWordBreaks() string }); ok {
 					start := index
 					if !hasValue {
@@ -388,10 +395,17 @@ func (s *Completion) parseWords() {
 					if index == len(s.Words)-1 {
 						break // Rejoined inline flag value is now the word at the cursor.
 					}
+					if hasValue {
+						_, value, _ = strings.Cut(s.Words[index], "=")
+					}
 				}
 				s.Debug("completion: flag word=%q known=%t inline_value=%t\n", word, flag != nil, hasValue)
-				if flag != nil && flagTakesValue(flag) && !hasValue {
-					s.Pending = flag
+				if flag != nil {
+					if flagTakesValue(flag) && !hasValue {
+						s.Pending = flag
+					} else {
+						s.setFlagValue(flag, name, value)
+					}
 				}
 				continue
 			}
@@ -414,7 +428,7 @@ func (s *Completion) parseWords() {
 		return
 	}
 	if s.flagsEnabled() && (s.Input == "-" || isFlagWord(s.Input)) {
-		flag, value, hasValue := s.flag(s.Input)
+		flag, _, value, hasValue := s.flag(s.Input, false)
 		if hasValue {
 			if completor, ok := flag.(Completor); ok {
 				s.Complete = completor.Complete
@@ -494,8 +508,26 @@ func isFlagWord(word string) bool {
 	return false
 }
 
-func (s *Completion) flag(word string) (flag Flag, value string, hasValue bool) {
-	name, value, hasValue := strings.Cut(strings.TrimLeft(word, "-"), "=")
+func (s *Completion) setFlagValue(flag Flag, name, value string) {
+	var inverse *cli.BoolWithInverseFlag
+	switch flag := flag.(type) {
+	case *BoolWithInverseFlag:
+		inverse = &flag.BoolWithInverseFlag
+	case *cli.BoolWithInverseFlag:
+		inverse = flag
+	}
+	if inverse != nil && name != inverse.Name && !slices.Contains(inverse.Aliases, name) {
+		value = "false"
+	} else if value == "" && !flagTakesValue(flag) {
+		value = "true"
+	}
+	s.FlagValues[flag.Names()[0]] = value
+}
+
+// flag resolves a flag word and optionally records short option values.
+// Only the last option in a group can have an explicit value.
+func (s *Completion) flag(word string, record bool) (flag Flag, name, value string, hasValue bool) {
+	name, value, hasValue = strings.Cut(strings.TrimLeft(word, "-"), "=")
 	lookup := func(name string) Flag {
 		for _, flag := range s.Flags {
 			if slices.Contains(flag.Names(), name) {
@@ -507,14 +539,19 @@ func (s *Completion) flag(word string) (flag Flag, value string, hasValue bool) 
 	flag = lookup(name)
 	if flag == nil && s.shortOptionsEnabled() && !strings.HasPrefix(word, "--") {
 		// Exact names win over short option groups; only the last option may need a value.
-		for i, letter := range name {
-			flag = lookup(string(letter))
-			if flag == nil || flagTakesValue(flag) && i+len(string(letter)) < len(name) {
-				return nil, value, hasValue
+		group := name
+		for i, letter := range group {
+			name = string(letter)
+			flag = lookup(name)
+			if flag == nil || i+len(name) == len(group) {
+				break
+			}
+			if record {
+				s.setFlagValue(flag, name, "")
 			}
 		}
 	}
-	return flag, value, hasValue
+	return flag, name, value, hasValue
 }
 
 func flagTakesValue(flag Flag) bool {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -486,6 +487,129 @@ func TestCompletionSelectsHandler(t *testing.T) {
 				t.Fatalf("completion of %q = %v, want %v", tt.words, s.Output, tt.want)
 			}
 		})
+	}
+}
+
+func TestCompletionFlagValues(t *testing.T) {
+	root := &Command{
+		Name: "sand", UseShortOptionHandling: true,
+		Flags: []Flag{
+			&StringFlag{Name: "profile", Aliases: []string{"p"}, Value: "default"},
+			&BoolFlag{Name: "verbose", Aliases: []string{"v"}},
+			&BoolFlag{Name: "quiet", Aliases: []string{"q"}},
+			&BoolWithInverseFlag{Name: "color", Aliases: []string{"c"}, Value: true},
+			&cli.BoolWithInverseFlag{Name: "cache", Aliases: []string{"k"}, InversePrefix: "without-"},
+			&struct {
+				StringFlag
+				ValueOptional
+			}{Name: "fields"},
+			&StringFlag{Name: "vv"},
+		},
+		Commands: []*Command{{Name: "build"}},
+	}
+	for _, shell := range []string{"bash", "fish", "zsh"} {
+		for _, tt := range []struct {
+			name  string
+			words []string
+			want  map[string]string
+		}{
+			{"defaults omitted", []string{""}, nil},
+			{"separate value", []string{"--profile", "dev", ""}, map[string]string{"profile": "dev"}},
+			{"alias", []string{"-p", "dev", ""}, map[string]string{"profile": "dev"}},
+			{"inline value", []string{"--profile=dev", ""}, map[string]string{"profile": "dev"}},
+			{"inline alias", []string{"-p=dev", ""}, map[string]string{"profile": "dev"}},
+			{"empty value", []string{"--profile=", ""}, map[string]string{"profile": ""}},
+			{"repeated value", []string{"--profile=old", "-p", "new", ""}, map[string]string{"profile": "new"}},
+			{"inherited value", []string{"--profile=dev", "build", ""}, map[string]string{"profile": "dev"}},
+			{"inherited alias", []string{"build", "-p", "dev", ""}, map[string]string{"profile": "dev"}},
+			{"bare boolean", []string{"--verbose", ""}, map[string]string{"verbose": "true"}},
+			{"boolean value", []string{"--verbose=false", ""}, map[string]string{"verbose": "false"}},
+			{"unparsed boolean value", []string{"--verbose=0", ""}, map[string]string{"verbose": "0"}},
+			{"empty boolean value", []string{"--verbose=", ""}, map[string]string{"verbose": "true"}},
+			{"repeated boolean", []string{"--verbose=false", "-v", ""}, map[string]string{"verbose": "true"}},
+			{"positive inverse flag", []string{"--color", ""}, map[string]string{"color": "true"}},
+			{"positive inverse alias", []string{"-c", ""}, map[string]string{"color": "true"}},
+			{"negative inverse flag", []string{"--no-color", ""}, map[string]string{"color": "false"}},
+			{"negative inverse alias", []string{"--no-c", ""}, map[string]string{"color": "false"}},
+			{"inverse ignores explicit value", []string{"--no-color=true", ""}, map[string]string{"color": "false"}},
+			{"native inverse flag", []string{"--without-cache", ""}, map[string]string{"cache": "false"}},
+			{"native inverse alias", []string{"--without-k", ""}, map[string]string{"cache": "false"}},
+			{"native positive alias", []string{"-k", ""}, map[string]string{"cache": "true"}},
+			{"optional value", []string{"--fields", ""}, map[string]string{"fields": "true"}},
+			{"explicit optional value", []string{"--fields=host,port", ""}, map[string]string{"fields": "host,port"}},
+			{"short booleans", []string{"-vq", ""}, map[string]string{"verbose": "true", "quiet": "true"}},
+			{"short boolean values", []string{"-vq=false", ""}, map[string]string{"verbose": "true", "quiet": "false"}},
+			{"short separate value", []string{"-vp", "dev", ""}, map[string]string{"verbose": "true", "profile": "dev"}},
+			{"short inline value", []string{"-vp=dev", ""}, map[string]string{"verbose": "true", "profile": "dev"}},
+			{"pending short value", []string{"-vp", ""}, map[string]string{"verbose": "true"}},
+			{"exact name wins", []string{"-vv=exact", ""}, map[string]string{"vv": "exact"}},
+			{"unknown flag", []string{"--unknown=value", ""}, nil},
+			{"value resembles flag", []string{"--profile", "--no-color", ""}, map[string]string{"profile": "--no-color"}},
+			{"flag delimiter", []string{"--profile=dev", "--", "--verbose", ""}, map[string]string{"profile": "dev"}},
+			{"cursor flag", []string{"--verbose"}, nil},
+			{"cursor short group", []string{"-vq"}, nil},
+			{"cursor short group value", []string{"-vp=dev"}, nil},
+			{"cursor group preserves prior value", []string{"--verbose=false", "-vq"}, map[string]string{"verbose": "false"}},
+			{"cursor inline value", []string{"--profile=dev"}, nil},
+			{"cursor separate value", []string{"--profile", "dev"}, nil},
+			{"cursor preserves prior value", []string{"--profile=old", "--profile", "new"}, map[string]string{"profile": "old"}},
+		} {
+			t.Run(shell+"/"+tt.name, func(t *testing.T) {
+				got := MakeCompletion(t.Context(), root, shell, tt.words, nil)
+				if !maps.Equal(got.FlagValues, tt.want) {
+					t.Fatalf("FlagValues for %q = %#v, want %#v", tt.words, got.FlagValues, tt.want)
+				}
+			})
+		}
+	}
+}
+
+func TestCompletionFlagValuesBashWordBreaks(t *testing.T) {
+	root := &Command{Name: "sand", UseShortOptionHandling: true, Flags: []Flag{
+		&JSONFlag[map[string]string]{Name: "config", Aliases: []string{"j"}},
+		&StringFlag{Name: "profile"},
+		&BoolFlag{Name: "verbose", Aliases: []string{"v"}},
+	}}
+	for _, tt := range []struct {
+		name  string
+		words []string
+		want  map[string]string
+	}{
+		{"inline value", []string{"--config", "=", "abc", ":", "x", ""}, map[string]string{"config": "abc:x"}},
+		{"separate value", []string{"--config", "abc", ":", "x", ""}, map[string]string{"config": "abc:x"}},
+		{"inline alias", []string{"-j", "=", "abc", ":", "x", ""}, map[string]string{"config": "abc:x"}},
+		{"short group value", []string{"-vj", "abc", ":", "x", ""}, map[string]string{"verbose": "true", "config": "abc:x"}},
+		{"short group inline value", []string{"-vj", "=", "abc", ":", "x", ""}, map[string]string{"verbose": "true", "config": "abc:x"}},
+		{"multiple breaks", []string{"--config", "=", "{abc", ":", "x,def", ":", "y}", "--profile", "dev", ""}, map[string]string{"config": "{abc:x,def:y}", "profile": "dev"}},
+		{"inline cursor value", []string{"--config", "=", "abc", ":", "x"}, nil},
+		{"separate cursor value", []string{"--config", "abc", ":", "x"}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := MakeCompletion(t.Context(), root, "bash", tt.words, nil)
+			if !maps.Equal(got.FlagValues, tt.want) {
+				t.Fatalf("FlagValues for %q = %#v, want %#v", tt.words, got.FlagValues, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompletionHandlerUsesFlagValues(t *testing.T) {
+	root := &Command{Name: "sand", UseShortOptionHandling: true,
+		Flags: []Flag{
+			&StringFlag{Name: "profile", Aliases: []string{"p"}},
+			&BoolFlag{Name: "verbose", Aliases: []string{"v"}},
+			&BoolWithInverseFlag{Name: "color"},
+		},
+		Arguments: []Argument{&StringArgs{Name: "target", Max: -1,
+			Completion: func(_ context.Context, completion *Completion) {
+				values := completion.FlagValues
+				completion.Suggest(values["profile"]+"/"+values["verbose"]+"/"+values["color"], "")
+			},
+		}},
+	}
+	got := MakeCompletion(t.Context(), root, "fish", []string{"-vp", "dev", "--no-color", ""}, nil)
+	if !completionOutputMatches(got.Output, map[string]string{"dev/true/false": ""}) {
+		t.Fatalf("completion handler received incorrect flag values: output = %v", got.Output)
 	}
 }
 
