@@ -26,29 +26,29 @@ func TestFormatSize(t *testing.T) {
 		size uint64
 		want string
 	}{
-		{"zero", 0, "0 B"},
-		{"one byte", 1, "1 B"},
-		{"bytes", 42, "42 B"},
-		{"below kilobyte", 999, "999 B"},
-		{"kilobyte", 1000, "1.0 kB"},
-		{"below kibibyte", 1023, "1.0 kB"},
-		{"kibibyte", 1024, "1.0 KiB"},
-		{"above kibibyte", 1025, "1.0 kB"},
-		{"fractional kilobyte", 1536, "1.5 kB"},
-		{"two kibibytes", 2048, "2.0 KiB"},
-		{"ten kilobytes", 10_000, "10 kB"},
-		{"ten kibibytes", 10 << 10, "10 KiB"},
-		{"decimal multiple of kibibyte", 128_000, "125 KiB"},
-		{"megabyte", 1_000_000, "1.0 MB"},
-		{"below mebibyte", 1<<20 - 1, "1.0 MB"},
-		{"mebibyte", 1 << 20, "1.0 MiB"},
-		{"above mebibyte", 1<<20 + 1, "1.0 MB"},
-		{"gigabyte", 1_000_000_000, "1.0 GB"},
-		{"gibibyte", 1 << 30, "1.0 GiB"},
-		{"tebibyte", 1 << 40, "1.0 TiB"},
-		{"pebibyte", 1 << 50, "1.0 PiB"},
-		{"exbibyte", 1 << 60, "1.0 EiB"},
-		{"maximum uint64", math.MaxUint64, "18 EB"},
+		{"zero", 0, "0"},
+		{"one byte", 1, "1"},
+		{"bytes", 42, "42"},
+		{"below kilobyte", 999, "999"},
+		{"kilobyte", 1000, "1kB"},
+		{"below kibibyte", 1023, "1023"},
+		{"kibibyte", 1024, "1KiB"},
+		{"above kibibyte", 1025, "1025"},
+		{"fractional kilobyte", 1536, "1536"},
+		{"two kibibytes", 2048, "2KiB"},
+		{"ten kilobytes", 10_000, "10kB"},
+		{"ten kibibytes", 10 << 10, "10KiB"},
+		{"decimal multiple of kibibyte", 128_000, "128kB"},
+		{"megabyte", 1_000_000, "1MB"},
+		{"below mebibyte", 1<<20 - 1, "1048575"},
+		{"mebibyte", 1 << 20, "1MiB"},
+		{"above mebibyte", 1<<20 + 1, "1048577"},
+		{"gigabyte", 1_000_000_000, "1GB"},
+		{"gibibyte", 1 << 30, "1GiB"},
+		{"tebibyte", 1 << 40, "1TiB"},
+		{"pebibyte", 1 << 50, "1PiB"},
+		{"exbibyte", 1 << 60, "1EiB"},
+		{"maximum uint64", math.MaxUint64, "18446744073709551615"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := cli.FormatSize(tt.size); got != tt.want {
@@ -90,6 +90,10 @@ func TestSizeFlagLimits(t *testing.T) {
 	}, []sizeLimitCase[uint64]{
 		{name: "unrestricted zero", input: "0"},
 		{name: "unrestricted large", input: "8EiB", want: 1 << 63},
+		{name: "maximum uint64", input: strconv.FormatUint(math.MaxUint64, 10), want: math.MaxUint64},
+		{name: "underscores", input: "1_024KiB", want: 1 << 20},
+		{name: "commas rejected", input: "1,024KiB", want: 42, err: "invalid syntax"},
+		{name: "milli unsupported", input: "100m", want: 42, err: "milli"},
 		{name: "minimum inclusive", input: "1KiB", config: cli.SizeConfig[uint64]{Min: 1024, Max: 2048}, want: 1024},
 		{name: "maximum inclusive", input: "2KiB", config: cli.SizeConfig[uint64]{Max: 2048}, want: 2048},
 		{name: "within range", input: "1.5KiB", config: cli.SizeConfig[uint64]{Min: 1024, Max: 2048}, want: 1536},
@@ -97,8 +101,8 @@ func TestSizeFlagLimits(t *testing.T) {
 		{name: "above maximum", input: "2049B", config: cli.SizeConfig[uint64]{Max: 2048}, want: 42, err: "maximum 2048 bytes"},
 		{name: "equal bounds", input: "1KiB", config: cli.SizeConfig[uint64]{Min: 1024, Max: 1024}, want: 1024},
 		{name: "negative rejected", input: "-1KiB", want: 42, err: "invalid syntax"},
-		{name: "unsigned overflow", input: "16EiB", want: 42, err: "too large"},
-		{name: "invalid input", input: "1XB", want: 42, err: "unhandled size name"},
+		{name: "unsigned overflow", input: "16EiB", want: 42, err: "out of range"},
+		{name: "invalid input", input: "1XB", want: 42, err: "invalid syntax"},
 	})
 }
 
@@ -151,7 +155,7 @@ func TestIntSizeFlagLimits(t *testing.T) {
 }
 
 func TestUintSizeFlagLimits(t *testing.T) {
-	overflow, overflowError := "16EiB", "too large"
+	overflow, overflowError := "16EiB", "out of range"
 	if strconv.IntSize == 32 {
 		overflow, overflowError = "4GiB", "overflows uint"
 	}
@@ -202,9 +206,9 @@ func TestSignedSizeFormatting(t *testing.T) {
 		value int64
 		want  string
 	}{
-		{0, "0 B"},
-		{-1024, "-1.0 KiB"},
-		{math.MinInt64, "-8.0 EiB"},
+		{0, "0"},
+		{-1024, "-1KiB"},
+		{math.MinInt64, "-8EiB"},
 	} {
 		flag := &cli.SSizeFlag{Value: tt.value}
 		if got := flag.GetValue(); got != tt.want {
@@ -253,7 +257,7 @@ func TestSizeCompletion(t *testing.T) {
 		{"lowercase suffix", []string{"--size", "2m"}, []string{"2mB", "2miB"}},
 		{"unicode suffix", []string{"--size", "2K"}, []string{"2KB", "2KiB"}},
 		{"decimal", []string{"--size", "1.5Ki"}, []string{"1.5KiB"}},
-		{"grouped number", []string{"--size", "1,024G"}, []string{"1,024GB", "1,024GiB"}},
+		{"grouped number", []string{"--size", "1_024G"}, []string{"1_024GB", "1_024GiB"}},
 		{"space before suffix", []string{"--size", "2 Mi"}, []string{"2 MiB"}},
 		{"complete suffix", []string{"--size", "2MiB"}, []string{"2MiB"}},
 		{"empty", []string{"--size", ""}, []string{"B", "GB", "GiB", "KiB", "MB", "MiB", "PB", "PiB", "TB", "TiB", "kB"}},

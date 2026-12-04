@@ -13,7 +13,7 @@ package main
 import (
     "fmt"
 
-    "github.com/koct9i/sand/jsonr"
+    "github.com/koct9i/sand/cli/jsonr"
 )
 
 func main() {
@@ -108,14 +108,21 @@ through a round trip.
 
 ## Byte sizes
 
-`SizeMarshalFunc[T]()` and `SizeUnmarshalFunc[T]()` provide opt-in JSON
-handlers for signed and unsigned integer types, including named types:
+The `github.com/koct9i/sand/cli/size` package provides `SizeMarshalFunc[T]()` and
+`SizeUnmarshalFunc[T]()` for signed and unsigned integer types, including named
+types:
 
 ```go
+import (
+    "encoding/json/v2"
+
+    "github.com/koct9i/sand/cli/size"
+)
+
 type Size int64
 
-marshal := json.WithMarshalers(jsonr.SizeMarshalFunc[Size]())
-unmarshal := json.WithUnmarshalers(jsonr.SizeUnmarshalFunc[Size]())
+marshal := json.WithMarshalers(size.SizeMarshalFunc[Size]())
+unmarshal := json.WithUnmarshalers(size.SizeUnmarshalFunc[Size]())
 ```
 
 Pass these options to `jsonr.Marshal` and `jsonr.Unmarshal`, or the standard JSON
@@ -128,11 +135,16 @@ and `2 MiB`. Byte suffixes are case-insensitive, except that bare lowercase `m`
 in the numeric part are accepted.
 
 Integer byte strings are parsed exactly. Scaling and fractional values use
-`float64`, so large sizes (more 8PiB) may lose precision. Fractional bytes are
-truncated after scaling.  Signs are supported, with negative values rejected for
-unsigned types and overflow checked before assigning the destination.
+`float64`, so large sizes may lose byte precision. Integers through 8 PiB are
+exactly representable, as are round values such as `1EB`, `1.5EiB`, and `18EB`.
+Fractional bytes are truncated after scaling. Signs are supported, with negative
+values rejected for unsigned types and overflow checked before assigning the
+destination.
 
-`SizeMarshalFunc` emits shortest form as number or string with suffix.
+`size.SizeMarshalFunc` emits JSON numbers for zero and values not divisible by
+1000 or 1024. Other values use strings with exact integer coefficients and SI or
+binary prefixes. Binary notation wins ties. Scaled output includes `B` without
+spaces:
 
 | Bytes | Standard JSON output |
 | --- | --- |
@@ -144,15 +156,27 @@ unsigned types and overflow checked before assigning the destination.
 | 1500000 | `"1500kB"` |
 
 `jsonr.Marshal` removes quotes around size strings such as `1MiB`.
+For direct text conversion, use `size.ParseSize(text, bitSize)` for unsigned
+values or `size.ParseSSize(text, bitSize)` for signed values. The bit size is
+1 through 64, or 0 for the native `uint` or `int` width. Signed parsing accepts
+an optional sign and enforces the selected signed range. `size.FormatSize`
+formats `uint64`; `size.FormatSSize` formats `int64`.
+The CLI size flags and arguments use the same parser and formatter.
 
 ## Durations
 
-`DurationMarshalFunc()` and `DurationUnmarshalFunc()` provide opt-in handlers for
-`time.Duration`:
+The `github.com/koct9i/sand/cli/duration` package provides `DurationMarshalFunc()`
+and `DurationUnmarshalFunc()` for `time.Duration`:
 
 ```go
-marshal := json.WithMarshalers(jsonr.DurationMarshalFunc())
-unmarshal := json.WithUnmarshalers(jsonr.DurationUnmarshalFunc())
+import (
+    "encoding/json/v2"
+
+    "github.com/koct9i/sand/cli/duration"
+)
+
+marshal := json.WithMarshalers(duration.DurationMarshalFunc())
+unmarshal := json.WithUnmarshalers(duration.DurationUnmarshalFunc())
 ```
 
 Pass these options to the relaxed or standard JSON v2 functions. Durations are
@@ -209,7 +233,7 @@ enables it explicitly; `MakeCompletion` preserves the reader's setting.
 
 ## Completion
 
-`MakeCompletion(reader, opts...)` consumes incomplete input and returns:
+`MakeCompletion(reader, opts)` consumes incomplete input and returns:
 
 - `Token`: the active token, unquoted for strings.
 - `Pointer`: the completion position as a JSON Pointer.
@@ -224,7 +248,8 @@ enables it explicitly; `MakeCompletion` preserves the reader's setting.
 For example, `{a:1 b` produces token `b`, pointer `/`, and keys `[]string{"a"}`.
 Trailing whitespace clears the token and advances an array's element pointer.
 Parsing stops at the first syntax error. Duplicate names are allowed by default
-for completion; optional `jsontext.Options` arguments configure validation.
+for completion. Pass `nil` for the default settings, or one `jsontext.Options`
+value to configure validation. Combine settings with `json.JoinOptions`.
 
 Call `completion.Complete(schema, results)` to add replacements and descriptions
 to a `map[string]string`. The schema can be a Go value or `reflect.Type`.
@@ -267,10 +292,21 @@ member rejection, and duplicate-name handling. Go struct tags and custom
 marshalers/unmarshalers retain their v2 behavior; custom methods see standard JSON.
 Duplicate names and invalid UTF-8 are rejected by default.
 
+`jsonr.DefaultOptions` combines size handlers for `int`, `uint`, `int64`, and
+`uint64`, duration handlers for `time.Duration`, rejection of unknown members,
+and two-space indentation. `jsonr.UnitsMarshalers` and `jsonr.UnitsUnmarshalers`
+expose just the grouped size and duration handlers. Pass these options explicitly
+when calling the relaxed or standard JSON functions.
+
+`cli.JSONFlag[T]` and `cli.JSONArguments[T]` use `jsonr.DefaultOptions` when their
+options are `nil`. Explicit options replace that bundle; use
+`json.JoinOptions(jsonr.DefaultOptions, ...)` to retain the defaults while
+overriding individual settings.
+
 `Unmarshal` translates error offsets to the relaxed source automatically. When
 using `json.UnmarshalRead` directly, pass its error to `reader.SourceError` for
 that translation. Offsets inside rewritten strings can be approximate.
 
-Run `go test ./jsonr ./cli` from the repository root to check the package,
-examples, and CLI integration. Fuzz targets cover strict JSON compatibility,
-optional commas, completion, and relaxed round trips.
+Run `go test ./cli/... ./example/completion/...` from the repository root to check
+the JSON, size, duration, and CLI packages and completion examples. Fuzz targets
+cover strict JSON compatibility, optional commas, completion, and round trips.

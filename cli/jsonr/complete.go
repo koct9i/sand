@@ -73,7 +73,7 @@ type Completion struct {
 // pointer component until a colon is entered. Incomplete strings with unfinished
 // escapes retain their encoded content. Parsing stops at the first syntax error.
 // Call EscapeForShell(true) on the reader to accept shell-escaped syntax.
-func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
+func MakeCompletion(in *RelaxedReader, opts jsontext.Options) Completion {
 	var c Completion
 	autoWrap := in.wrap == '?'
 	in.openWrap = true
@@ -82,7 +82,7 @@ func MakeCompletion(in *RelaxedReader, opts ...jsontext.Options) Completion {
 		in.capture = false
 		in.source = nil
 	}()
-	d := jsontext.NewDecoder(in, append([]jsontext.Options{jsontext.AllowDuplicateNames(true)}, opts...)...)
+	d := jsontext.NewDecoder(in, jsontext.AllowDuplicateNames(true), opts)
 	var last jsontext.Kind
 	var text string
 	var err error

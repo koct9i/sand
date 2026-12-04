@@ -1,4 +1,4 @@
-package jsonr
+package duration
 
 import (
 	"encoding/json/v2"

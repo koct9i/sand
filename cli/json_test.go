@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/koct9i/sand/cli"
-	"github.com/koct9i/sand/jsonr"
+	"github.com/koct9i/sand/cli/duration"
+	"github.com/koct9i/sand/cli/jsonr"
+	"github.com/koct9i/sand/cli/size"
 )
 
 type jsonrServer struct {
@@ -42,7 +44,7 @@ func TestJSONRArgsParse(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var got jsonrConfig
-			a := cli.RelaxedJSONArguments[jsonrConfig]{Name: "config", Destination: &got}
+			a := cli.JSONArguments[jsonrConfig]{Name: "config", Destination: &got}
 			cmd := cli.Command{
 				Name:      "configure",
 				Writer:    io.Discard,
@@ -62,7 +64,7 @@ func TestJSONRArgsParse(t *testing.T) {
 func TestJSONRArgsDefaults(t *testing.T) {
 	initial := jsonrConfig{Name: "default", Enabled: true}
 	var got jsonrConfig
-	a := cli.RelaxedJSONArguments[jsonrConfig]{Name: "config", Value: initial, Destination: &got}
+	a := cli.JSONArguments[jsonrConfig]{Name: "config", Value: initial, Destination: &got}
 	if !a.HasName("config") || a.HasName("other") || a.Usage() != "config [config ...]" || !reflect.DeepEqual(a.Get(), initial) {
 		t.Fatalf("unexpected argument metadata: usage %q, value %#v", a.Usage(), a.Get())
 	}
@@ -85,16 +87,16 @@ func TestJSONRArgsRejectInvalidInput(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		args    []string
-		options []json.Options
+		options json.Options
 	}{
 		{name: "syntax", args: []string{"server:{"}},
 		{name: "type", args: []string{"enabled:hello"}},
 		{name: "duplicate", args: []string{"name:first name:second"}},
-		{name: "unknown", args: []string{"missing:1"}, options: []json.Options{json.RejectUnknownMembers(true)}},
+		{name: "unknown", args: []string{"missing:1"}, options: json.RejectUnknownMembers(true)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := jsonrConfig{Name: "unchanged"}
-			a := cli.RelaxedJSONArguments[jsonrConfig]{Name: "config", Destination: &got, Options: tt.options}
+			a := cli.JSONArguments[jsonrConfig]{Name: "config", Destination: &got, Options: tt.options}
 			rest, err := a.Parse(tt.args)
 			if err == nil || !strings.Contains(err.Error(), "config") {
 				t.Fatalf("Parse error = %v, want an error naming config", err)
@@ -205,7 +207,7 @@ func TestJSONRArgsCompletion(t *testing.T) {
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			destination := jsonrConfig{Name: "unchanged"}
-			a := cli.RelaxedJSONArguments[jsonrConfig]{Name: "config", Destination: &destination}
+			a := cli.JSONArguments[jsonrConfig]{Name: "config", Destination: &destination}
 			c := &cli.Completion{
 				Arguments: tt.args, Input: tt.args[len(tt.args)-1],
 			}
@@ -227,7 +229,7 @@ func TestJSONRBoolCompletionBoundary(t *testing.T) {
 	}
 	root := &cli.Command{
 		Name:      "configure",
-		Arguments: []cli.Argument{&cli.RelaxedJSONArguments[config]{Name: "config"}},
+		Arguments: []cli.Argument{&cli.JSONArguments[config]{Name: "config"}},
 	}
 	for _, shell := range []string{"bash", "fish", "zsh"} {
 		for _, tt := range []struct {
@@ -260,7 +262,7 @@ func TestJSONRArgsSuggestComma(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		root := &cli.Command{
 			Name: "configure",
-			Arguments: []cli.Argument{&cli.RelaxedJSONArguments[config]{
+			Arguments: []cli.Argument{&cli.JSONArguments[config]{
 				Name: "config", SuggestComma: enabled,
 			}},
 		}
@@ -310,7 +312,7 @@ func TestJSONRArgsSuggestComma(t *testing.T) {
 func TestJSONRArgsShellCompletion(t *testing.T) {
 	var output bytes.Buffer
 	destination := jsonrConfig{Name: "unchanged"}
-	a := cli.RelaxedJSONArguments[jsonrConfig]{Name: "config", Destination: &destination}
+	a := cli.JSONArguments[jsonrConfig]{Name: "config", Destination: &destination}
 	root := cli.Command{
 		Name:           "sand",
 		Writer:         &output,
@@ -363,7 +365,7 @@ func TestJSONRArgsShellCompletion(t *testing.T) {
 func TestJSONRArgsValueShellCompletion(t *testing.T) {
 	root := &cli.Command{
 		Name:      "configure",
-		Arguments: []cli.Argument{&cli.RelaxedJSONArguments[jsonrConfig]{Name: "config"}},
+		Arguments: []cli.Argument{&cli.JSONArguments[jsonrConfig]{Name: "config"}},
 	}
 	for _, tt := range []struct {
 		shell, input, want string
@@ -390,13 +392,13 @@ func TestJSONRArgsValueShellCompletion(t *testing.T) {
 	}
 }
 
-func ExampleRelaxedJSONArguments() {
+func ExampleJSONArguments() {
 	type Config struct {
 		Name string `json:"name" help:"Service name"`
 		Port int    `json:"port" help:"Listening port"`
 	}
 	var config Config
-	arg := cli.RelaxedJSONArguments[Config]{Name: "config", Destination: &config}
+	arg := cli.JSONArguments[Config]{Name: "config", Destination: &config}
 	if _, err := arg.Parse([]string{"name:example", "port:8080"}); err != nil {
 		panic(err)
 	}
@@ -416,7 +418,7 @@ func TestRelaxedJSONFlagParse(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var got jsonrConfig
-			flag := &cli.RelaxedJSONFlag[jsonrConfig]{Name: "config", Aliases: []string{"c"}, Destination: &got}
+			flag := &cli.JSONFlag[jsonrConfig]{Name: "config", Aliases: []string{"c"}, Destination: &got}
 			root := &cli.Command{Name: "sand", Writer: io.Discard, ErrWriter: io.Discard, Flags: []cli.Flag{flag}}
 			if err := root.Run(t.Context(), append([]string{"sand"}, args...)); err != nil {
 				t.Fatal(err)
@@ -431,7 +433,7 @@ func TestRelaxedJSONFlagParse(t *testing.T) {
 func testRelaxedJSONFlagValue[T any](t *testing.T, input string, want T) {
 	t.Helper()
 	var got T
-	flag := &cli.RelaxedJSONFlag[T]{Name: "config", Destination: &got}
+	flag := &cli.JSONFlag[T]{Name: "config", Destination: &got}
 	root := &cli.Command{Name: "sand", Writer: io.Discard, ErrWriter: io.Discard, Flags: []cli.Flag{flag}}
 	if err := root.Run(t.Context(), []string{"sand", "--config", input}); err != nil {
 		t.Fatal(err)
@@ -469,7 +471,7 @@ func TestRelaxedJSONFlagValueTypes(t *testing.T) {
 }
 
 func TestRelaxedJSONFlagRequiresBooleanValue(t *testing.T) {
-	flag := &cli.RelaxedJSONFlag[bool]{Name: "config"}
+	flag := &cli.JSONFlag[bool]{Name: "config"}
 	root := &cli.Command{
 		Name: "sand", Writer: io.Discard, ErrWriter: io.Discard, Flags: []cli.Flag{flag},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
@@ -485,11 +487,11 @@ func TestRelaxedJSONFlagNullableCompletion(t *testing.T) {
 		flag  cli.Flag
 		want  []string
 	}{
-		{"n", &cli.RelaxedJSONFlag[*jsonrConfig]{Name: "config"}, []string{"name", "name:", "null"}},
-		{"/* config */ nu", &cli.RelaxedJSONFlag[*jsonrConfig]{Name: "config"}, []string{"/* config */ null"}},
-		{"null", &cli.RelaxedJSONFlag[*jsonrConfig]{Name: "config"}, []string{"null"}},
-		{"nu", &cli.RelaxedJSONFlag[map[string]int]{Name: "config"}, []string{"nu", "nu:", "null"}},
-		{"key", &cli.RelaxedJSONFlag[map[string]int]{Name: "config"}, []string{"key", "key:"}},
+		{"n", &cli.JSONFlag[*jsonrConfig]{Name: "config"}, []string{"name", "name:", "null"}},
+		{"/* config */ nu", &cli.JSONFlag[*jsonrConfig]{Name: "config"}, []string{"/* config */ null"}},
+		{"null", &cli.JSONFlag[*jsonrConfig]{Name: "config"}, []string{"null"}},
+		{"nu", &cli.JSONFlag[map[string]int]{Name: "config"}, []string{"nu", "nu:", "null"}},
+		{"key", &cli.JSONFlag[map[string]int]{Name: "config"}, []string{"key", "key:"}},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
 			root := &cli.Command{Name: "sand", Flags: []cli.Flag{tt.flag}}
@@ -513,7 +515,7 @@ func TestRelaxedJSONFlagDefaultsAndReplacement(t *testing.T) {
 	initial := config{Name: "default", Enabled: true}
 	for _, args := range [][]string{nil, {"--config={name:first,enabled:true}", "--config={name:second}"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			flag := &cli.RelaxedJSONFlag[config]{Name: "config", Value: initial}
+			flag := &cli.JSONFlag[config]{Name: "config", Value: initial}
 			var actionValue config
 			flag.Action = func(_ context.Context, _ *cli.Command, value config) error {
 				actionValue = value
@@ -546,12 +548,12 @@ func TestRelaxedJSONFlagMarshalOptions(t *testing.T) {
 		Size  uint64        `json:"size"`
 		Delay time.Duration `json:"delay"`
 	}
-	flag := &cli.RelaxedJSONFlag[config]{
+	flag := &cli.JSONFlag[config]{
 		Name: "config", Value: config{Size: 1024, Delay: time.Second},
-		Config: cli.RelaxedJSONConfig{Options: []json.Options{
-			json.WithMarshalers(json.JoinMarshalers(jsonr.SizeMarshalFunc[uint64](), jsonr.DurationMarshalFunc())),
-			json.WithUnmarshalers(json.JoinUnmarshalers(jsonr.SizeUnmarshalFunc[uint64](), jsonr.DurationUnmarshalFunc())),
-		}},
+		Config: cli.JSONConfig{Options: json.JoinOptions(
+			json.WithMarshalers(json.JoinMarshalers(size.SizeMarshalFunc[uint64](), duration.DurationMarshalFunc())),
+			json.WithUnmarshalers(json.JoinUnmarshalers(size.SizeUnmarshalFunc[uint64](), duration.DurationUnmarshalFunc())),
+		)},
 	}
 	const wantDefault = `{size:1KiB delay:1s}`
 	if got := flag.GetValue(); got != wantDefault {
@@ -575,9 +577,9 @@ func TestRelaxedJSONFlagMarshalOptions(t *testing.T) {
 func TestRelaxedJSONFlagFailedDecodePreservesValue(t *testing.T) {
 	initial := jsonrConfig{Name: "default", ByName: map[string]jsonrServer{"main": {Host: "original"}}}
 	var got jsonrConfig
-	flag := &cli.RelaxedJSONFlag[jsonrConfig]{
+	flag := &cli.JSONFlag[jsonrConfig]{
 		Name: "config", Value: initial, Destination: &got,
-		Config: cli.RelaxedJSONConfig{Options: []json.Options{json.RejectUnknownMembers(true)}},
+		Config: cli.JSONConfig{Options: json.RejectUnknownMembers(true)},
 	}
 	if err := flag.PreParse(); err != nil {
 		t.Fatal(err)
@@ -630,7 +632,7 @@ func TestRelaxedJSONFlagCompletion(t *testing.T) {
 		} {
 			t.Run(shell+"/"+strings.Join(tt.words, " "), func(t *testing.T) {
 				destination := config{ABC: "unchanged"}
-				flag := &cli.RelaxedJSONFlag[config]{
+				flag := &cli.JSONFlag[config]{
 					Name: "config", Aliases: []string{"c"}, Destination: &destination,
 					Action: func(context.Context, *cli.Command, config) error { t.Fatal("completion ran flag action"); return nil },
 				}
@@ -656,7 +658,7 @@ func TestRelaxedJSONFlagBashWordBreaks(t *testing.T) {
 	}
 	root := &cli.Command{
 		Name:      "sand",
-		Flags:     []cli.Flag{&cli.RelaxedJSONFlag[config]{Name: "config", Aliases: []string{"c"}}},
+		Flags:     []cli.Flag{&cli.JSONFlag[config]{Name: "config", Aliases: []string{"c"}}},
 		Arguments: []cli.Argument{&cli.StringArg{Name: "tail", Suggestions: []cli.Suggestion{{Text: "tail"}}}},
 	}
 	for _, tt := range []struct {

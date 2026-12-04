@@ -91,7 +91,7 @@ func Main(ctx context.Context, args []string) (int, error) {
 			{
 				Name: "json",
 				Arguments: []cli.Argument{
-					&cli.RelaxedJSONArguments[jsonrConfig]{
+					&cli.JSONArguments[jsonrConfig]{
 						Name: "config", 
 						Destination: &config,
 					},

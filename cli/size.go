@@ -9,18 +9,23 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/dustin/go-humanize"
+	"github.com/koct9i/sand/cli/size"
 )
 
-func ParseSize(s string) (uint64, error) {
-	return humanize.ParseBytes(s)
+func ParseSize(s string, bitSize int) (uint64, error) {
+	return size.ParseSize(s, bitSize)
+}
+
+func ParseSSize(s string, bitSize int) (int64, error) {
+	return size.ParseSSize(s, bitSize)
 }
 
 func FormatSize(s uint64) string {
-	if s%1024 == 0 {
-		return humanize.IBytes(s)
-	}
-	return humanize.Bytes(s)
+	return size.FormatSize(s)
+}
+
+func FormatSSize(s int64) string {
+	return size.FormatSSize(s)
 }
 
 type (
@@ -108,7 +113,7 @@ func (sizeCompletion) Complete(_ context.Context, completion *Completion) {
 	for _, unit := range sizeSuffixes {
 		if strings.HasPrefix(strings.ToLower(unit.Text), suffix) {
 			text, note := input+unit.Text[len(suffix):], unit.Note
-			if size, err := ParseSize(text); err == nil {
+			if size, err := ParseSize(text, 64); err == nil {
 				note = fmt.Sprintf("%s; %d bytes total", note, size)
 			}
 			completion.Suggest(text, note)
@@ -152,7 +157,7 @@ func (v *sizeValue[T]) Set(s string) error {
 	if negative {
 		s = s[1:]
 	}
-	n, err := ParseSize(s)
+	n, err := ParseSize(s, 64)
 	if err != nil {
 		return err
 	}

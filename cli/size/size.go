@@ -1,4 +1,4 @@
-package jsonr
+package size
 
 import (
 	"encoding/json/v2"
@@ -27,7 +27,7 @@ func SizeMarshalFunc[T sizeInteger]() *json.Marshalers {
 		if magnitude == 0 || (magnitude&1023 != 0 && magnitude%1000 != 0) {
 			return json.Marshal(value)
 		}
-		formatted := formatSize(magnitude)
+		formatted := FormatSize(magnitude)
 		if value < 0 {
 			formatted = "-" + formatted
 		}
@@ -61,7 +61,7 @@ func SizeUnmarshalFunc[T sizeInteger]() *json.Unmarshalers {
 		if !negative {
 			input = strings.TrimPrefix(input, "+")
 		}
-		magnitude, err := parseSize(input)
+		magnitude, err := ParseSize(input, 64)
 		if err != nil {
 			return fmt.Errorf("invalid size %q: %w", text, err)
 		}
@@ -79,8 +79,18 @@ func SizeUnmarshalFunc[T sizeInteger]() *json.Unmarshalers {
 	})
 }
 
-// parseSize parses an unsigned byte size, truncating fractional bytes.
-func parseSize(s string) (uint64, error) {
+// ParseSize parses an unsigned byte size, truncating fractional bytes.
+// bitSize selects a width from 1 through 64; 0 uses the native uint width.
+func ParseSize(s string, bitSize int) (uint64, error) {
+	if bitSize == 0 {
+		bitSize = strconv.IntSize
+	}
+	if bitSize < 0 || bitSize > 64 {
+		return 0, fmt.Errorf("invalid bit size %d", bitSize)
+	}
+	if strings.HasPrefix(s, "-") {
+		return 0, strconv.ErrSyntax
+	}
 	number := strings.TrimRightFunc(s, func(r rune) bool {
 		return unicode.IsLetter(r) || unicode.IsSpace(r)
 	})
@@ -91,7 +101,7 @@ func parseSize(s string) (uint64, error) {
 	suffix = strings.TrimSuffix(strings.ToUpper(suffix), "B")
 	number = strings.ReplaceAll(number, "_", "")
 	if suffix == "" && !strings.Contains(number, ".") {
-		return strconv.ParseUint(number, 10, 64)
+		return strconv.ParseUint(number, 10, bitSize)
 	}
 	value, err := strconv.ParseFloat(number, 64)
 	if err != nil {
@@ -109,13 +119,41 @@ func parseSize(s string) (uint64, error) {
 		}
 		value *= math.Pow(base, float64(exponent))
 	}
-	if value >= 0x1p64 {
+	if value >= math.Ldexp(1, bitSize) {
 		return 0, strconv.ErrRange
 	}
 	return uint64(value), nil
 }
 
-func formatSize(n uint64) string {
+// ParseSSize parses a signed byte size, truncating fractional bytes toward zero.
+// It accepts an optional sign. bitSize selects a width from 1 through 64;
+// 0 uses the native int width.
+func ParseSSize(s string, bitSize int) (int64, error) {
+	if bitSize == 0 {
+		bitSize = strconv.IntSize
+	}
+	input, negative := strings.CutPrefix(s, "-")
+	if !negative {
+		input = strings.TrimPrefix(input, "+")
+	}
+	n, err := ParseSize(input, bitSize)
+	if err != nil {
+		return 0, err
+	}
+	limit := uint64(1) << (bitSize - 1)
+	if !negative {
+		limit--
+	}
+	if n > limit {
+		return 0, strconv.ErrRange
+	}
+	if negative {
+		return -int64(n), nil
+	}
+	return int64(n), nil
+}
+
+func FormatSize(n uint64) string {
 	var decimal, binary [32]byte
 	best := strconv.AppendUint(decimal[:0], n, 10)
 	zeros := 0
@@ -135,4 +173,12 @@ func formatSize(n uint64) string {
 		}
 	}
 	return string(best)
+}
+
+// FormatSSize formats a signed byte size using the same notation as FormatSize.
+func FormatSSize(n int64) string {
+	if n < 0 {
+		return "-" + FormatSize(-uint64(n))
+	}
+	return FormatSize(uint64(n))
 }

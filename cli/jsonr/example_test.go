@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/koct9i/sand/jsonr"
+	"github.com/koct9i/sand/cli/jsonr"
 )
 
 func ExampleUnmarshal() {
@@ -52,9 +52,9 @@ func ExampleRelaxedWriter() {
 }
 
 func ExampleMakeCompletion() {
-	last := jsonr.MakeCompletion(jsonr.NewRelaxedReader(strings.NewReader(`{users:[al`)))
+	last := jsonr.MakeCompletion(jsonr.NewRelaxedReader(strings.NewReader(`{users:[al`)), nil)
 	fmt.Printf("%q %q %q %d %t\n", last.Token, last.Pointer, last.Closer, last.Start, last.Value)
-	last = jsonr.MakeCompletion(jsonr.NewRelaxedReader(strings.NewReader(`{name:demo en`)))
+	last = jsonr.MakeCompletion(jsonr.NewRelaxedReader(strings.NewReader(`{name:demo en`)), nil)
 	fmt.Println(last.Keys)
 	// Output:
 	// "al" "/users/0" "]}" 8 true
@@ -66,7 +66,7 @@ func ExampleCompletion_Complete_fields() {
 		Name string `json:"name" help:"Service name"`
 	}
 	completions := map[string]string{}
-	completion := jsonr.MakeCompletion(jsonr.NewRelaxedReader(strings.NewReader(`{na`)))
+	completion := jsonr.MakeCompletion(jsonr.NewRelaxedReader(strings.NewReader(`{na`)), nil)
 	completion.Complete(config{}, completions)
 	fmt.Println(completions)
 	// Output: map[name::Service name /name]
@@ -77,7 +77,7 @@ func ExampleCompletion_Complete_values() {
 		Enabled bool `json:"enabled"`
 	}
 	completions := map[string]string{}
-	completion := jsonr.MakeCompletion(jsonr.NewRelaxedReader(strings.NewReader(`{enabled:t`)))
+	completion := jsonr.MakeCompletion(jsonr.NewRelaxedReader(strings.NewReader(`{enabled:t`)), nil)
 	completion.Complete(config{}, completions)
 	fmt.Println(completions)
 	// Output: map[true:/enabled]

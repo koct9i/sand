@@ -83,7 +83,7 @@ func TestMakeCompletion(t *testing.T) {
 		{`[1` + strings.Repeat(` `, 8192), ``, "/1", "]"},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
-			got := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)))
+			got := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)), nil)
 			if got.Token != tt.token || got.Pointer != tt.pointer || got.Closer != tt.closer {
 				t.Fatalf("got (%q, %q, %q), want (%q, %q, %q)", got.Token, got.Pointer, got.Closer, tt.token, tt.pointer, tt.closer)
 			}
@@ -105,7 +105,7 @@ func TestMakeCompletionEscapeForShell(t *testing.T) {
 	} {
 		t.Run(tt.input, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader(tt.input)).EscapeForShell(true)
-			got := MakeCompletion(reader)
+			got := MakeCompletion(reader, nil)
 			start := len(tt.input) - len(tt.source)
 			if got.Token != tt.token || got.Pointer != tt.pointer || got.Closer != tt.closer || got.Start != start {
 				t.Fatalf("got (%q, %q, %q, %d), want (%q, %q, %q, %d)", got.Token, got.Pointer, got.Closer, got.Start, tt.token, tt.pointer, tt.closer, start)
@@ -113,7 +113,7 @@ func TestMakeCompletionEscapeForShell(t *testing.T) {
 		})
 	}
 	reader := NewRelaxedReader(strings.NewReader(`\{a\:1`))
-	got := MakeCompletion(reader)
+	got := MakeCompletion(reader, nil)
 	if got.Token != "{a:1" || got.Pointer != "" || got.Closer != "" {
 		t.Fatalf("completion enabled shell escapes without opting in: %#v", got)
 	}
@@ -133,7 +133,7 @@ func TestMakeCompletionValuePosition(t *testing.T) {
 		{`[1 {} `, true}, {`[1 {}]`, false}, {`{name:1}`, false},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
-			got := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)))
+			got := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)), nil)
 			if got.Value != tt.value {
 				t.Fatalf("value position = %t, want %t", got.Value, tt.value)
 			}
@@ -178,7 +178,7 @@ func TestMakeCompletionStart(t *testing.T) {
 		{`{name:'` + strings.Repeat("x", 8192), `'` + strings.Repeat("x", 8192)},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
-			got := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)))
+			got := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)), nil)
 			want := len(tt.input) - len(tt.source)
 			if got.Start != want {
 				t.Fatalf("token offset = %d, want %d for source spelling %q", got.Start, want, tt.source)
@@ -191,7 +191,7 @@ func TestMakeCompletionStart(t *testing.T) {
 		`{a:1, // comment`, `{a:1, /* unfinished`,
 	} {
 		t.Run(input, func(t *testing.T) {
-			got := MakeCompletion(NewRelaxedReader(strings.NewReader(input)))
+			got := MakeCompletion(NewRelaxedReader(strings.NewReader(input)), nil)
 			if got.Start != -1 {
 				t.Fatalf("token offset inside a comment = %d, want -1", got.Start)
 			}
@@ -233,7 +233,7 @@ func TestMakeCompletionKeys(t *testing.T) {
 		{`{'unfinished`, nil},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
-			got := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)))
+			got := MakeCompletion(NewRelaxedReader(strings.NewReader(tt.input)), nil)
 			if !slices.Equal(got.Keys, tt.keys) {
 				t.Fatalf("keys = %q, want %q", got.Keys, tt.keys)
 			}
@@ -278,7 +278,7 @@ func TestMakeCompletionWrap(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader(tt.input))
 			reader.Wrap(tt.wrap).EscapeForShell(true)
-			got := MakeCompletion(reader)
+			got := MakeCompletion(reader, nil)
 			got.canClose = false // Compare the public parser state.
 			got.canComma = false
 			got.input = ``
@@ -416,7 +416,7 @@ func TestCompletionMapKeys(t *testing.T) {
 		t.Run(tt.input, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader(tt.input))
 			reader.Wrap('{').EscapeForShell(true)
-			completion := MakeCompletion(reader)
+			completion := MakeCompletion(reader, nil)
 			got := map[string]string{}
 			completion.Complete(node{}, got)
 			if !reflect.DeepEqual(got, tt.want) {
@@ -557,7 +557,7 @@ func TestCompletionComplete(t *testing.T) {
 		t.Run(tt.input, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader(tt.input))
 			reader.Wrap('?')
-			completion := MakeCompletion(reader)
+			completion := MakeCompletion(reader, nil)
 			got := map[string]string{}
 			completion.Complete(config{}, got)
 			if !reflect.DeepEqual(got, tt.want) {
@@ -582,7 +582,7 @@ func TestCompletionObjectPrefixRequiresAutoWrap(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader("ch"))
 			reader.Wrap(tt.wrap)
-			completion := MakeCompletion(reader)
+			completion := MakeCompletion(reader, nil)
 			got := map[string]string{}
 			completion.Complete(config{}, got)
 			if !reflect.DeepEqual(got, tt.want) {
@@ -636,7 +636,7 @@ func TestCompletionFinishAndClosers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader(tt.input))
 			reader.Wrap(tt.wrap)
-			completion := MakeCompletion(reader, tt.opts...)
+			completion := MakeCompletion(reader, json.JoinOptions(tt.opts...))
 			root := tt.root
 			if root == nil {
 				root = config{}
@@ -754,7 +754,7 @@ func TestCompletionSuggestComma(t *testing.T) {
 		t.Run(tt.input, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader(tt.input))
 			reader.Wrap(tt.wrap).EscapeForShell(true)
-			completion := MakeCompletion(reader)
+			completion := MakeCompletion(reader, nil)
 			completion.SuggestComma = true
 			root := tt.root
 			if root == nil {
@@ -824,7 +824,7 @@ func TestCompletionPunctuationNotes(t *testing.T) {
 		t.Run(tt.input, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader(tt.input))
 			reader.Wrap(tt.wrap)
-			completion := MakeCompletion(reader)
+			completion := MakeCompletion(reader, nil)
 			completion.SuggestComma = true
 			results := map[string]string{}
 			completion.Complete(node{}, results)
@@ -908,7 +908,7 @@ func TestCompletionCloserBoundaries(t *testing.T) {
 		t.Run(tt.input, func(t *testing.T) {
 			reader := NewRelaxedReader(strings.NewReader(tt.input))
 			reader.Wrap(tt.wrap)
-			completion := MakeCompletion(reader, tt.opts...)
+			completion := MakeCompletion(reader, json.JoinOptions(tt.opts...))
 			completions := map[string]string{}
 			completion.Complete(reflect.TypeFor[any](), completions)
 			var got []string
@@ -953,7 +953,7 @@ func FuzzMakeCompletion(f *testing.F) {
 		for _, wrap := range []byte{0, '?', '{', '['} {
 			reader := NewRelaxedReader(bytes.NewReader(input))
 			reader.Wrap(wrap).EscapeForShell(true)
-			got := MakeCompletion(reader)
+			got := MakeCompletion(reader, nil)
 			if !jsontext.Pointer(got.Pointer).IsValid() {
 				t.Fatalf("wrap %q: invalid completion pointer %q for %q", wrap, got.Pointer, input)
 			}

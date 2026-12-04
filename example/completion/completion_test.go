@@ -220,6 +220,26 @@ func TestExampleCommands(t *testing.T) {
 			want: map[string]any{"environment": "staging", "replicas": float64(3), "services": []any{"api", "worker"}},
 		},
 		{
+			name: "arguments with inherited json flag", args: []string{"arguments", "--config", "size:1T"},
+			want: map[string]any{
+				"environment": "development", "replicas": float64(1), "services": []any{},
+				"config": map[string]any{
+					"name": "", "enabled": false, "size": "1TB",
+					"server": map[string]any{"host": "", "port": float64(0)}, "tags": []any{},
+				},
+			},
+		},
+		{
+			name: "json flag before arguments subcommand", args: []string{"--config=size:2Mi delay:250ms", "arguments", "staging", "3", "api"},
+			want: map[string]any{
+				"environment": "staging", "replicas": float64(3), "services": []any{"api"},
+				"config": map[string]any{
+					"name": "", "enabled": false, "size": "2MiB", "delay": "250ms",
+					"server": map[string]any{"host": "", "port": float64(0)}, "tags": []any{},
+				},
+			},
+		},
+		{
 			name: "json", args: []string{"json", "name:demo", "enabled:true", "server:{host:localhost port:8080}"},
 			want: map[string]any{"name": "demo", "enabled": true, "server": map[string]any{"host": "localhost", "port": float64(8080)}},
 		},

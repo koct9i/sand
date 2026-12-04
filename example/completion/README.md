@@ -32,7 +32,7 @@ A single matching key also offers its colon; a single complete value offers
 commas and closing containers:
 
 ```go
-&cli.RelaxedJSONArguments[Config]{Name: "config", SuggestComma: true}
+&cli.JSONArguments[Config]{Name: "config", SuggestComma: true}
 ```
 
 For a schema with string field `abc` and boolean field `def`, the choices include:
@@ -64,11 +64,11 @@ by default. To suppress Bash's automatic trailing spaces
 throughout completion, run `compopt -o nospace sand` after loading the script;
 this applies to all `sand` completions.
 
-`RelaxedJSONFlag[T]` accepts a complete relaxed JSON document as one flag value
+`JSONFlag[T]` accepts a complete relaxed JSON document as one flag value
 and always enables continuous completion with commas:
 
 ```go
-&cli.RelaxedJSONFlag[Config]{
+&cli.JSONFlag[Config]{
     Name:        "config",
     Destination: &config,
 }
@@ -77,9 +77,14 @@ and always enables continuous completion with commas:
 It supports objects, arrays, and scalar values. Each occurrence replaces the
 previous document; failed decoding leaves the previous value intact. Struct and
 map values also accept object members without outer braces. Set
-`Config: cli.RelaxedJSONConfig{Options: []json.Options{...}}` to pass encoding,
-decoding, and completion options. Standard flag fields such as `Value`, `Aliases`, `Sources`,
-`Required`, and `Action` are available.
+`Config: cli.JSONConfig{Options: opts}` to pass encoding, decoding, and completion
+options. `opts` is one `json.Options` value; combine settings with
+`json.JoinOptions`. A `nil` value uses `jsonr.DefaultOptions`. Explicit options
+replace the defaults; for example,
+`json.JoinOptions(jsonr.DefaultOptions, json.RejectUnknownMembers(false))`
+retains the default handlers while accepting unknown fields.
+`JSONArguments[T].Options` follows the same rules. Standard flag fields such as
+`Value`, `Aliases`, `Sources`, `Required`, and `Action` are available.
 
 For example, `sand example completion arguments --config c` offers `children`
 and `children:`. Starting with `\{c` offers the same field inside explicit braces.
@@ -92,6 +97,7 @@ sand example completion --format json --port 8081 --delay 5s --size 2MiB --ratio
 sand example completion --enabled=true --color=false --tag blue,red --fields=id,name
 sand example completion --config='{name:demo,enabled:true,size:2Mi,delay:250ms}'
 sand example completion arguments staging 3 api worker
+sand example completion arguments --config size:1T
 sand example completion json name:demo size:2Mi delay:250ms 'server:{host:localhost port:8080}'
 sand example completion json 'children:{api:{children:{worker:{enabled:true}}}}'
 ```
@@ -103,16 +109,19 @@ sand example completion json 'children:{api:{children:{worker:{enabled:true}}}}'
 - `--fields` accepts a bare flag, which selects the default `id,name` fields.
 - `--config` parses a relaxed JSON flag and completes it continuously with commas.
 - `arguments` completes a string, an integer, and any number of service names.
+  When `--config` is set, it also prints the inherited value under `config`.
 - `json` completes field names and nested fields across multiple shell arguments.
   Keys already present in the current object are omitted.
   Its `children` dictionary maps names to service configurations, each of which
   can contain another `children` dictionary.
 
-Both JSON input forms accept `size` as an integer byte size and `delay` as a
-Go duration. The same fields work in nested `children`. The commands register
-`jsonr.SizeMarshalFunc[byteSize]()` and `jsonr.DurationMarshalFunc()` with
-`json.WithMarshalers`, and the corresponding unmarshal functions with
-`json.WithUnmarshalers`. These options apply to parsing and JSON output:
+Both JSON input forms accept `size` as an integer byte count or a size string,
+and `delay` as a Go duration. The same fields work in nested `children`.
+Parsing and JSON output use `jsonr.DefaultOptions` from
+`github.com/koct9i/sand/cli/jsonr`: size handlers for `int`, `uint`, `int64`, and
+`uint64`, duration handlers for `time.Duration`, rejection of unknown members,
+and two-space indentation. The handler factories live in the sibling `cli/size`
+and `cli/duration` packages.
 
 ```bash
 sand example completion --config='size:1.5Mi delay:1m30s'
@@ -120,8 +129,13 @@ sand example completion json 'children:{worker:{size:1Gi delay:5s}}'
 ```
 
 For example, `size:2097152 delay:0.25s` is printed as `"size": "2MiB"` and
-`"delay": "250ms"`. Zero-valued service sizes and delays are omitted. The named
-`byteSize` type keeps ordinary integers such as ports and replica counts numeric.
+`"delay": "250ms"`. Zero-valued service sizes and delays are omitted. Size
+formatting applies to all registered integer types, including ports and replica
+counts.
+
+`sand example completion arguments --config size:1T` prints `"size": "1TB"`
+inside `config`, alongside the positional argument values. The inherited flag
+can appear before or after `arguments`.
 
 To inspect suggestions directly without installing a shell script:
 

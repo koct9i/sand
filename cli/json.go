@@ -7,88 +7,97 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/koct9i/sand/jsonr"
 	"github.com/urfave/cli/v3"
+
+	"github.com/koct9i/sand/cli/jsonr"
 )
 
-// RelaxedJSONConfig supplies encoding, decoding, and completion options for a RelaxedJSONFlag.
-type RelaxedJSONConfig struct {
-	Options []json.Options `json:"-"`
+// JSONConfig supplies encoding, decoding, and completion options for a JSONFlag.
+type JSONConfig struct {
+	Options json.Options `json:"-"`
 }
 
-// RelaxedJSONFlag decodes one relaxed JSON document into T. Each occurrence
+// JSONFlag decodes one relaxed JSON document into T. Each occurrence
 // replaces the previous value. Completion uses T's schema for key names and
 // valid closers, adding colons and commas when a choice is unambiguous.
 // Struct and map values accept object members without outer braces.
-type RelaxedJSONFlag[T any] struct {
-	cli.FlagBase[T, RelaxedJSONConfig, relaxedJSONValue[T]]
+type JSONFlag[T any] struct {
+	cli.FlagBase[T, JSONConfig, JSONValue[T]]
 }
 
 var (
-	_ Flag                                          = (*RelaxedJSONFlag[struct{}])(nil)
-	_ Completor                                     = (*RelaxedJSONFlag[struct{}])(nil)
-	_ cli.ValueCreator[struct{}, RelaxedJSONConfig] = relaxedJSONValue[struct{}]{}
-	_ cli.Value                                     = (*relaxedJSONValue[struct{}])(nil)
+	_ Flag                                   = (*JSONFlag[struct{}])(nil)
+	_ Completor                              = (*JSONFlag[struct{}])(nil)
+	_ cli.ValueCreator[struct{}, JSONConfig] = JSONValue[struct{}]{}
+	_ cli.Value                              = (*JSONValue[struct{}])(nil)
 )
 
 // TakesValue reports true even for a JSON boolean, which needs an explicit value.
-func (*RelaxedJSONFlag[T]) TakesValue() bool { return true }
+func (*JSONFlag[T]) TakesValue() bool { return true }
 
 // IsMultiValueFlag reports false: arrays and maps are part of one JSON document.
-func (*RelaxedJSONFlag[T]) IsMultiValueFlag() bool { return false }
+func (*JSONFlag[T]) IsMultiValueFlag() bool { return false }
 
 // TypeName identifies the complete JSON document expected by the flag in help.
-func (*RelaxedJSONFlag[T]) TypeName() string { return "json" }
+func (*JSONFlag[T]) TypeName() string { return "json" }
 
-func (f *RelaxedJSONFlag[T]) String() string { return cli.FlagStringer(f) }
+func (f *JSONFlag[T]) String() string { return cli.FlagStringer(f) }
 
 // GetValue formats the default using the flag's configured JSON options.
-func (f *RelaxedJSONFlag[T]) GetValue() string {
-	return (relaxedJSONValue[T]{options: f.Config.Options}).ToString(f.Value)
+func (f *JSONFlag[T]) GetValue() string {
+	return (JSONValue[T]{options: f.Config.Options}).ToString(f.Value)
 }
 
-func (f *RelaxedJSONFlag[T]) Complete(_ context.Context, c *Completion) {
-	completeRelaxedJSON[T](c, c.Input, f.Config.Options, true)
+func (f *JSONFlag[T]) Complete(_ context.Context, c *Completion) {
+	completeJSON[T](c, c.Input, f.Config.Options, true)
 }
 
 // bashWordBreaks identifies punctuation that belongs to this flag's value.
-func (*RelaxedJSONFlag[T]) bashWordBreaks() string { return ":" }
+func (*JSONFlag[T]) bashWordBreaks() string { return ":" }
 
-type relaxedJSONValue[T any] struct {
+type JSONValue[T any] struct {
 	val     *T
-	options []json.Options
+	options json.Options
 }
 
-func (relaxedJSONValue[T]) Create(value T, dst *T, config RelaxedJSONConfig) cli.Value {
+func (JSONValue[T]) Create(value T, dst *T, config JSONConfig) cli.Value {
 	if dst == nil {
 		dst = new(T)
 	}
 	*dst = value
-	return &relaxedJSONValue[T]{val: dst, options: config.Options}
+	return &JSONValue[T]{val: dst, options: config.Options}
 }
 
-func (v relaxedJSONValue[T]) ToString(value T) string {
-	encoded, err := jsonr.Marshal(value, json.Deterministic(true), json.JoinOptions(v.options...))
+func (v JSONValue[T]) ToString(value T) string {
+	options := v.options
+	if options == nil {
+		options = jsonr.DefaultOptions
+	}
+	encoded, err := jsonr.Marshal(value, json.Deterministic(true), options)
 	if err != nil {
 		return fmt.Sprintf("<invalid JSON: %v>", err)
 	}
 	return string(encoded)
 }
 
-func (v *relaxedJSONValue[T]) Set(input string) error {
+func (v *JSONValue[T]) Set(input string) error {
 	var value T
+	options := v.options
+	if options == nil {
+		options = jsonr.DefaultOptions
+	}
 	reader := jsonr.NewRelaxedReader(strings.NewReader(input)).Wrap('?')
-	if err := reader.SourceError(json.UnmarshalRead(reader, &value, v.options...)); err != nil {
+	if err := reader.SourceError(json.UnmarshalRead(reader, &value, options)); err != nil {
 		return fmt.Errorf("invalid relaxed JSON: %w", err)
 	}
 	*v.val = value
 	return nil
 }
 
-func (v *relaxedJSONValue[T]) String() string {
+func (v *JSONValue[T]) String() string {
 	var value T
 	if v == nil {
-		return (relaxedJSONValue[T]{}).ToString(value)
+		return (JSONValue[T]{}).ToString(value)
 	}
 	if v.val != nil {
 		value = *v.val
@@ -96,7 +105,7 @@ func (v *relaxedJSONValue[T]) String() string {
 	return v.ToString(value)
 }
 
-func (v *relaxedJSONValue[T]) Get() any {
+func (v *JSONValue[T]) Get() any {
 	if v == nil || v.val == nil {
 		var zero T
 		return zero
@@ -104,16 +113,16 @@ func (v *relaxedJSONValue[T]) Get() any {
 	return *v.val
 }
 
-// RelaxedJSONArguments parses successive arguments as lines of one relaxed JSON object.
+// JSONArguments parses successive arguments as lines of one relaxed JSON object.
 // Outer braces are optional. T describes the object; JSON field names and help
 // tags supply completion candidates and descriptions, including nested fields.
 // Value completion suggests literals and container openers using their Go types.
-type RelaxedJSONArguments[T any] struct {
-	Name        string         `json:"name"`
-	Value       T              `json:"value"`
-	Destination *T             `json:"-"`
-	UsageText   string         `json:"usageText"`
-	Options     []json.Options `json:"-"`
+type JSONArguments[T any] struct {
+	Name        string       `json:"name"`
+	Value       T            `json:"value"`
+	Destination *T           `json:"-"`
+	UsageText   string       `json:"usageText"`
+	Options     json.Options `json:"-"`
 	// SuggestComma offers continuous JSON completion with commas and closers.
 	SuggestComma bool `json:"suggest_comma,omitempty"`
 
@@ -121,33 +130,36 @@ type RelaxedJSONArguments[T any] struct {
 }
 
 var (
-	_ Argument  = (*RelaxedJSONArguments[struct{}])(nil)
-	_ Completor = (*RelaxedJSONArguments[struct{}])(nil)
+	_ Argument  = (*JSONArguments[struct{}])(nil)
+	_ Completor = (*JSONArguments[struct{}])(nil)
 )
 
-func (a *RelaxedJSONArguments[T]) HasName(name string) bool {
+func (a *JSONArguments[T]) HasName(name string) bool {
 	return name == a.Name
 }
 
 // MaxArgs reports that the JSON document consumes all remaining arguments.
-func (a *RelaxedJSONArguments[T]) MaxArgs() int {
+func (a *JSONArguments[T]) MaxArgs() int {
 	return -1
 }
 
-func (a *RelaxedJSONArguments[T]) Usage() string {
+func (a *JSONArguments[T]) Usage() string {
 	return (&StringArgs{Name: a.Name, UsageText: a.UsageText, Min: 1, Max: -1}).Usage()
 }
 
-func (a *RelaxedJSONArguments[T]) Get() any {
+func (a *JSONArguments[T]) Get() any {
 	if a.value != nil {
 		return *a.value
 	}
 	return a.Value
 }
 
-func (a *RelaxedJSONArguments[T]) Parse(args []string) ([]string, error) {
+func (a *JSONArguments[T]) Parse(args []string) ([]string, error) {
 	count := len(args)
-
+	options := a.Options
+	if options == nil {
+		options = jsonr.DefaultOptions
+	}
 	// FIXME: Decode into an isolated copy of Value. This shallow copy shares maps,
 	// slices, and pointers with defaults and possibly Destination, so a failed
 	// decode can mutate them and Parse(nil) cannot restore the original defaults.
@@ -155,7 +167,7 @@ func (a *RelaxedJSONArguments[T]) Parse(args []string) ([]string, error) {
 	if count > 0 {
 		input := strings.Join(args[:count], "\n")
 		reader := jsonr.NewRelaxedReader(strings.NewReader(input)).Wrap('?')
-		if err := reader.SourceError(json.UnmarshalRead(reader, &value, a.Options...)); err != nil {
+		if err := reader.SourceError(json.UnmarshalRead(reader, &value, options)); err != nil {
 			return args, fmt.Errorf("invalid relaxed JSON for argument %s: %w", a.Name, err)
 		}
 	}
@@ -169,18 +181,21 @@ func (a *RelaxedJSONArguments[T]) Parse(args []string) ([]string, error) {
 // Complete replaces the current shell argument using the preceding JSON words as
 // context. It omits keys already present in the current object and accepts
 // incomplete input without decoding it into Destination.
-func (a *RelaxedJSONArguments[T]) Complete(_ context.Context, c *Completion) {
+func (a *JSONArguments[T]) Complete(_ context.Context, c *Completion) {
 	args := c.Arguments
 	if len(args) == 0 {
 		args = []string{c.Input}
 	}
-	completeRelaxedJSON[T](c, strings.Join(args, "\n"), a.Options, a.SuggestComma)
+	completeJSON[T](c, strings.Join(args, "\n"), a.Options, a.SuggestComma)
 }
 
-func completeRelaxedJSON[T any](c *Completion, input string, options []json.Options, suggestComma bool) {
+func completeJSON[T any](c *Completion, input string, options json.Options, suggestComma bool) {
+	if options == nil {
+		options = jsonr.DefaultOptions
+	}
 	word := c.Input
 	reader := jsonr.NewRelaxedReader(strings.NewReader(input)).Wrap('?').EscapeForShell(true)
-	comp := jsonr.MakeCompletion(reader, options...)
+	comp := jsonr.MakeCompletion(reader, options)
 	comp.SuggestComma = suggestComma
 	c.Debug("completion: JSON token=%q pointer=%q start=%d value=%t closer=%q\n", comp.Token, comp.Pointer, comp.Start, comp.Value, comp.Closer)
 	if comp.Start < 0 {

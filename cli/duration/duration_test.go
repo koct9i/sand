@@ -1,4 +1,4 @@
-package jsonr_test
+package duration_test
 
 import (
 	"encoding/json/v2"
@@ -8,12 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/koct9i/sand/jsonr"
+	"github.com/koct9i/sand/cli/duration"
+	"github.com/koct9i/sand/cli/jsonr"
 )
 
 func TestDurationMarshalFunc(t *testing.T) {
-	marshal := json.WithMarshalers(jsonr.DurationMarshalFunc())
-	unmarshal := json.WithUnmarshalers(jsonr.DurationUnmarshalFunc())
+	marshal := json.WithMarshalers(duration.DurationMarshalFunc())
+	unmarshal := json.WithUnmarshalers(duration.DurationUnmarshalFunc())
 	for _, tt := range []struct {
 		value time.Duration
 		text  string
@@ -49,7 +50,7 @@ func TestDurationMarshalFunc(t *testing.T) {
 }
 
 func TestDurationUnmarshalFunc(t *testing.T) {
-	option := json.WithUnmarshalers(jsonr.DurationUnmarshalFunc())
+	option := json.WithUnmarshalers(duration.DurationUnmarshalFunc())
 	for _, tt := range []struct {
 		input string
 		want  time.Duration
@@ -89,11 +90,11 @@ func ExampleDurationUnmarshalFunc() {
 		Count   int64         `json:"count"`
 	}
 	if err := jsonr.Unmarshal([]byte(`{timeout:1.5s count:3}`), &config,
-		json.WithUnmarshalers(jsonr.DurationUnmarshalFunc())); err != nil {
+		json.WithUnmarshalers(duration.DurationUnmarshalFunc())); err != nil {
 		panic(err)
 	}
 	encoded, err := jsonr.Marshal(config,
-		json.WithMarshalers(jsonr.DurationMarshalFunc()))
+		json.WithMarshalers(duration.DurationMarshalFunc()))
 	if err != nil {
 		panic(err)
 	}
