@@ -2,14 +2,45 @@ package cli
 
 import (
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"reflect"
 	"strings"
 
 	"github.com/urfave/cli/v3"
 
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+
 	"github.com/koct9i/sand/cli/jsonr"
+	"github.com/koct9i/sand/cli/duration"
+	"github.com/koct9i/sand/cli/size"
+
+)
+
+var (
+	UnitsMarshalers = json.JoinMarshalers(
+		size.SizeMarshalFunc[int](),
+		size.SizeMarshalFunc[uint](),
+		size.SizeMarshalFunc[int64](),
+		size.SizeMarshalFunc[uint64](),
+		duration.DurationMarshalFunc(),
+	)
+
+	UnitsUnmarshalers = json.JoinUnmarshalers(
+		size.SizeUnmarshalFunc[int](),
+		size.SizeUnmarshalFunc[uint](),
+		size.SizeUnmarshalFunc[int64](),
+		size.SizeUnmarshalFunc[uint64](),
+		duration.DurationUnmarshalFunc(),
+	)
+
+	JSONOptions = json.JoinOptions(
+		json.WithMarshalers(UnitsMarshalers),
+		json.WithUnmarshalers(UnitsUnmarshalers),
+		json.Deterministic(true),
+		json.RejectUnknownMembers(true),
+		jsontext.WithIndent("  "),
+	)
 )
 
 // JSONConfig supplies encoding, decoding, and completion options for a JSONFlag.
@@ -71,7 +102,7 @@ func (JSONValue[T]) Create(value T, dst *T, config JSONConfig) cli.Value {
 func (v JSONValue[T]) ToString(value T) string {
 	options := v.options
 	if options == nil {
-		options = jsonr.DefaultOptions
+		options = JSONOptions
 	}
 	encoded, err := jsonr.Marshal(value, json.Deterministic(true), options)
 	if err != nil {
@@ -84,7 +115,7 @@ func (v *JSONValue[T]) Set(input string) error {
 	var value T
 	options := v.options
 	if options == nil {
-		options = jsonr.DefaultOptions
+		options = JSONOptions
 	}
 	reader := jsonr.NewRelaxedReader(strings.NewReader(input)).Wrap('?')
 	if err := reader.SourceError(json.UnmarshalRead(reader, &value, options)); err != nil {
@@ -158,7 +189,7 @@ func (a *JSONArguments[T]) Parse(args []string) ([]string, error) {
 	count := len(args)
 	options := a.Options
 	if options == nil {
-		options = jsonr.DefaultOptions
+		options = JSONOptions
 	}
 	// FIXME: Decode into an isolated copy of Value. This shallow copy shares maps,
 	// slices, and pointers with defaults and possibly Destination, so a failed
@@ -191,7 +222,7 @@ func (a *JSONArguments[T]) Complete(_ context.Context, c *Completion) {
 
 func completeJSON[T any](c *Completion, input string, options json.Options, suggestComma bool) {
 	if options == nil {
-		options = jsonr.DefaultOptions
+		options = JSONOptions
 	}
 	word := c.Input
 	reader := jsonr.NewRelaxedReader(strings.NewReader(input)).Wrap('?').EscapeForShell(true)

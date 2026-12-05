@@ -26,10 +26,18 @@ package jsonr
 import (
 	"bufio"
 	"bytes"
+	"io"
+
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"io"
 )
+
+// Unmarshal decodes exactly one relaxed JSON value into out, which must be a
+// non-nil pointer. Surrounding whitespace and comments are allowed.
+func Unmarshal(in []byte, out any, opts ...json.Options) error {
+	src := NewRelaxedReader(bytes.NewReader(in))
+	return src.SourceError(json.UnmarshalRead(src, out, opts...))
+}
 
 // Marshal encodes in as relaxed JSON without commas or a terminating newline.
 func Marshal(in any, opts ...json.Options) ([]byte, error) {
@@ -41,11 +49,28 @@ func Marshal(in any, opts ...json.Options) ([]byte, error) {
 	return w.appendRelaxed(b[:0], b), nil
 }
 
-// Unmarshal decodes exactly one relaxed JSON value into out, which must be a
-// non-nil pointer. Surrounding whitespace and comments are allowed.
-func Unmarshal(in []byte, out any, opts ...json.Options) error {
-	src := NewRelaxedReader(bytes.NewReader(in))
-	return src.SourceError(json.UnmarshalRead(src, out, opts...))
+func NewDecoder(r io.Reader, opts ...json.Options) *Decoder {
+	return &Decoder{d: jsontext.NewDecoder(NewRelaxedReader(r), opts...)}
+}
+
+func NewEncoder(w io.Writer, opts ...json.Options) *Encoder {
+	return &Encoder{e: jsontext.NewEncoder(NewRelaxedWriter(w), opts...)}
+}
+
+type Decoder struct {
+	d *jsontext.Decoder
+}
+
+func (d *Decoder) Decode(v any) error {
+	return json.UnmarshalDecode(d.d, v)
+}
+
+type Encoder struct {
+	e *jsontext.Encoder
+}
+
+func (e *Encoder) Encode(v any) error {
+	return json.MarshalEncode(e.e, v)
 }
 
 const maxUnquotedStringBytes = 256
