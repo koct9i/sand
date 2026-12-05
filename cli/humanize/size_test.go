@@ -1,4 +1,4 @@
-package size_test
+package humanize_test
 
 import (
 	"encoding/json/v2"
@@ -9,15 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/koct9i/sand/cli/jsonr"
-	"github.com/koct9i/sand/cli/size"
+	"github.com/koct9i/sand/cli/humanize"
 )
 
 type sizeBytes int64
 
 func TestSizeMarshalFunc(t *testing.T) {
-	marshal := json.WithMarshalers(size.SizeMarshalFunc[sizeBytes]())
-	unmarshal := json.WithUnmarshalers(size.SizeUnmarshalFunc[sizeBytes]())
+	marshal := json.WithMarshalers(humanize.SizeMarshalFunc[sizeBytes]())
+	unmarshal := json.WithUnmarshalers(humanize.SizeUnmarshalFunc[sizeBytes]())
 	for _, tt := range []struct {
 		value sizeBytes
 		want  string
@@ -51,37 +50,37 @@ func TestSizeMarshalFunc(t *testing.T) {
 }
 
 func TestSizeUnmarshalFunc(t *testing.T) {
-	option := json.WithUnmarshalers(size.SizeUnmarshalFunc[sizeBytes]())
+	option := json.WithUnmarshalers(humanize.SizeUnmarshalFunc[sizeBytes]())
 	for _, tt := range []struct {
 		input string
 		want  sizeBytes
 		err   string
 	}{
 		{input: `1024`, want: 1024},
-		{input: `'1024'`, want: 1024},
-		{input: `1Ki`, want: 1024},
-		{input: `1KiB`, want: 1024},
-		{input: `1.5Mi`, want: 1572864},
-		{input: `1G`, want: 1_000_000_000},
+		{input: `"1024"`, want: 1024},
+		{input: `"1Ki"`, want: 1024},
+		{input: `"1KiB"`, want: 1024},
+		{input: `"1.5Mi"`, want: 1572864},
+		{input: `"1G"`, want: 1_000_000_000},
 		{input: `"2 MiB"`, want: 2 << 20},
-		{input: `-1Ki`, want: -1024},
-		{input: `+1Ki`, want: 1024},
+		{input: `"-1Ki"`, want: -1024},
+		{input: `"+1Ki"`, want: 1024},
 		{input: `"9223372036854775807"`, want: math.MaxInt64},
 		{input: `"-9223372036854775808"`, want: math.MinInt64},
 		{input: `null`},
-		{input: `100m`, err: "milli"},
-		{input: `1XB`, err: "invalid size"},
-		{input: `'1e3'`, err: "invalid size"},
-		{input: `''`, err: "invalid size"},
+		{input: `"100m"`, err: "milli"},
+		{input: `"1XB"`, err: "invalid size"},
+		{input: `"1e3"`, err: "invalid size"},
+		{input: `""`, err: "invalid size"},
 		{input: `true`, err: "bool"},
 		{input: `[1]`, err: "array"},
-		{input: `8Ei`, err: "overflows"},
-		{input: `-9Ei`, err: "overflows"},
-		{input: `'- 1Ki'`, err: "invalid size"},
+		{input: `"8Ei"`, err: "overflows"},
+		{input: `"-9Ei"`, err: "overflows"},
+		{input: `"- 1Ki"`, err: "invalid size"},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
 			got := sizeBytes(17)
-			err := jsonr.Unmarshal([]byte(tt.input), &got, option)
+			err := json.Unmarshal([]byte(tt.input), &got, option)
 			if tt.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.err) {
 					t.Fatalf("error = %v; want %q", err, tt.err)
@@ -101,7 +100,7 @@ func TestSizeUnmarshalFunc(t *testing.T) {
 func TestParseSizeRejectsNegative(t *testing.T) {
 	for _, input := range []string{"-1", "-1B", "-0KiB", "-1KiB", "-1.5MiB"} {
 		t.Run(input, func(t *testing.T) {
-			if got, err := size.ParseSize(input, 64); err == nil || got != 0 {
+			if got, err := humanize.ParseSize(input, 64); err == nil || got != 0 {
 				t.Fatalf("ParseSize(%q) = %d, %v; want an error", input, got, err)
 			}
 		})
@@ -143,7 +142,7 @@ func TestParseSizeBitSize(t *testing.T) {
 		{input: nativeOverflow, err: strconv.ErrRange},
 	} {
 		t.Run(fmt.Sprintf("%s/%d", tt.input, tt.bitSize), func(t *testing.T) {
-			got, err := size.ParseSize(tt.input, tt.bitSize)
+			got, err := humanize.ParseSize(tt.input, tt.bitSize)
 			if !errors.Is(err, tt.err) {
 				t.Fatalf("ParseSize error = %v; want %v", err, tt.err)
 			}
@@ -157,7 +156,7 @@ func TestParseSizeBitSize(t *testing.T) {
 func TestParseSizeInvalidBitSize(t *testing.T) {
 	for _, bitSize := range []int{-1, 65} {
 		for _, input := range []string{"1", "1KiB"} {
-			if _, err := size.ParseSize(input, bitSize); err == nil {
+			if _, err := humanize.ParseSize(input, bitSize); err == nil {
 				t.Errorf("ParseSize(%q, %d) accepted an invalid bit size", input, bitSize)
 			}
 		}
@@ -201,7 +200,7 @@ func TestParseSSize(t *testing.T) {
 		{input: "1XB", err: strconv.ErrSyntax},
 	} {
 		t.Run(tt.input, func(t *testing.T) {
-			got, err := size.ParseSSize(tt.input, 64)
+			got, err := humanize.ParseSSize(tt.input, 64)
 			if got != tt.want || !errors.Is(err, tt.err) {
 				t.Fatalf("ParseSSize = %d, %v; want %d, %v", got, err, tt.want, tt.err)
 			}
@@ -251,7 +250,7 @@ func TestParseSSizeBitSize(t *testing.T) {
 		{input: negativeOverflow, err: strconv.ErrRange},
 	} {
 		t.Run(fmt.Sprintf("%s/%d", tt.input, tt.bitSize), func(t *testing.T) {
-			got, err := size.ParseSSize(tt.input, tt.bitSize)
+			got, err := humanize.ParseSSize(tt.input, tt.bitSize)
 			if got != tt.want || !errors.Is(err, tt.err) {
 				t.Fatalf("ParseSSize = %d, %v; want %d, %v", got, err, tt.want, tt.err)
 			}
@@ -262,7 +261,7 @@ func TestParseSSizeBitSize(t *testing.T) {
 func TestParseSSizeInvalidBitSize(t *testing.T) {
 	for _, bitSize := range []int{-1, 65} {
 		for _, input := range []string{"1", "-1KiB"} {
-			if _, err := size.ParseSSize(input, bitSize); err == nil {
+			if _, err := humanize.ParseSSize(input, bitSize); err == nil {
 				t.Errorf("ParseSSize(%q, %d) accepted an invalid bit size", input, bitSize)
 			}
 		}
@@ -289,11 +288,11 @@ func TestFormatSSize(t *testing.T) {
 		{math.MinInt64, "-8EiB"},
 	} {
 		t.Run(strconv.FormatInt(tt.value, 10), func(t *testing.T) {
-			got := size.FormatSSize(tt.value)
+			got := humanize.FormatSSize(tt.value)
 			if got != tt.want {
 				t.Fatalf("FormatSSize = %q; want %q", got, tt.want)
 			}
-			if value, err := size.ParseSSize(got, 64); err != nil || value != tt.value {
+			if value, err := humanize.ParseSSize(got, 64); err != nil || value != tt.value {
 				t.Fatalf("round trip = %d, %v; want %d", value, err, tt.value)
 			}
 		})
@@ -301,7 +300,7 @@ func TestFormatSSize(t *testing.T) {
 }
 
 func TestSizeParsing(t *testing.T) {
-	option := json.WithUnmarshalers(size.SizeUnmarshalFunc[uint64]())
+	option := json.WithUnmarshalers(humanize.SizeUnmarshalFunc[uint64]())
 	for _, tt := range []struct {
 		input string
 		want  uint64
@@ -376,26 +375,26 @@ func TestSizeParsing(t *testing.T) {
 
 func testSizeRange[T ~int8 | ~uint8 | ~uint64](t *testing.T, want T, invalid ...string) {
 	t.Helper()
-	marshal := json.WithMarshalers(size.SizeMarshalFunc[T]())
-	unmarshal := json.WithUnmarshalers(size.SizeUnmarshalFunc[T]())
-	encoded, err := jsonr.Marshal(want, marshal)
+	marshal := json.WithMarshalers(humanize.SizeMarshalFunc[T]())
+	unmarshal := json.WithUnmarshalers(humanize.SizeUnmarshalFunc[T]())
+	encoded, err := json.Marshal(want, marshal)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got T
-	if err := jsonr.Unmarshal(encoded, &got, unmarshal); err != nil || got != want {
+	if err := json.Unmarshal(encoded, &got, unmarshal); err != nil || got != want {
 		t.Fatalf("round trip of %q = %v, %v; want %v", encoded, got, err, want)
 	}
 	for _, input := range invalid {
 		got = 17
-		if err := jsonr.Unmarshal([]byte(input), &got, unmarshal); err == nil || got != 17 {
+		if err := json.Unmarshal([]byte(input), &got, unmarshal); err == nil || got != 17 {
 			t.Errorf("invalid size %q: value %v, error %v", input, got, err)
 		}
 	}
 }
 
 func TestSizeLargeRoundNumbers(t *testing.T) {
-	option := json.WithUnmarshalers(size.SizeUnmarshalFunc[uint64]())
+	option := json.WithUnmarshalers(humanize.SizeUnmarshalFunc[uint64]())
 	for _, tt := range []struct {
 		input string
 		want  uint64
@@ -415,7 +414,7 @@ func TestSizeLargeRoundNumbers(t *testing.T) {
 	} {
 		t.Run(tt.input, func(t *testing.T) {
 			var got uint64
-			if err := jsonr.Unmarshal([]byte(tt.input), &got, option); err != nil || got != tt.want {
+			if err := json.Unmarshal([]byte(strconv.Quote(tt.input)), &got, option); err != nil || got != tt.want {
 				t.Fatalf("Unmarshal = %d, %v; want %d", got, err, tt.want)
 			}
 			testSizeRange(t, tt.want)
@@ -425,13 +424,13 @@ func TestSizeLargeRoundNumbers(t *testing.T) {
 
 func TestSizeIntegerRanges(t *testing.T) {
 	t.Run("signed byte", func(t *testing.T) {
-		testSizeRange[int8](t, math.MinInt8, `"128"`, `"-129"`, `1Ki`)
+		testSizeRange[int8](t, math.MinInt8, `"128"`, `"-129"`, `"1Ki"`)
 	})
 	t.Run("unsigned byte", func(t *testing.T) {
-		testSizeRange[uint8](t, math.MaxUint8, `"256"`, `-1`, `"-1"`, `1Ki`)
+		testSizeRange[uint8](t, math.MaxUint8, `"256"`, `-1`, `"-1"`, `"1Ki"`)
 	})
 	t.Run("unsigned 64 bits", func(t *testing.T) {
-		testSizeRange[uint64](t, math.MaxUint64, `16Ei`, `-1Ki`, `"18446744073709551616"`)
+		testSizeRange[uint64](t, math.MaxUint64, `"16Ei"`, `"-1Ki"`, `"18446744073709551616"`)
 	})
 }
 
@@ -439,18 +438,18 @@ func FuzzSizeRoundTrip(f *testing.F) {
 	for _, value := range []uint64{0, 1, 1000, 1024, 1536, 1 << 40, 1 << 53} {
 		f.Add(value)
 	}
-	marshal := json.WithMarshalers(size.SizeMarshalFunc[uint64]())
-	unmarshal := json.WithUnmarshalers(size.SizeUnmarshalFunc[uint64]())
+	marshal := json.WithMarshalers(humanize.SizeMarshalFunc[uint64]())
+	unmarshal := json.WithUnmarshalers(humanize.SizeUnmarshalFunc[uint64]())
 	f.Fuzz(func(t *testing.T, want uint64) {
 		if want > 1<<53 {
 			t.Skip("scaled sizes use float64 precision")
 		}
-		encoded, err := jsonr.Marshal(want, marshal)
+		encoded, err := json.Marshal(want, marshal)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var got uint64
-		if err := jsonr.Unmarshal(encoded, &got, unmarshal); err != nil || got != want {
+		if err := json.Unmarshal(encoded, &got, unmarshal); err != nil || got != want {
 			t.Fatalf("round trip of %q = %d, %v; want %d", encoded, got, err, want)
 		}
 	})
@@ -462,12 +461,12 @@ func ExampleSizeUnmarshalFunc() {
 		Memory Bytes `json:"memory"`
 		Count  int   `json:"count"`
 	}
-	if err := jsonr.Unmarshal([]byte(`{memory:1Mi count:3}`), &config,
-		json.WithUnmarshalers(size.SizeUnmarshalFunc[Bytes]())); err != nil {
+	if err := json.Unmarshal([]byte(`{"memory":"1Mi","count":3}`), &config,
+		json.WithUnmarshalers(humanize.SizeUnmarshalFunc[Bytes]())); err != nil {
 		panic(err)
 	}
-	encoded, err := jsonr.Marshal(config,
-		json.WithMarshalers(size.SizeMarshalFunc[Bytes]()))
+	encoded, err := json.Marshal(config,
+		json.WithMarshalers(humanize.SizeMarshalFunc[Bytes]()))
 	if err != nil {
 		panic(err)
 	}
@@ -475,5 +474,5 @@ func ExampleSizeUnmarshalFunc() {
 	fmt.Println(string(encoded))
 	// Output:
 	// 1048576
-	// {memory:1MiB count:3}
+	// {"memory":"1MiB","count":3}
 }

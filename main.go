@@ -92,7 +92,7 @@ func Main(ctx context.Context, args []string) (int, error) {
 				Name: "json",
 				Arguments: []cli.Argument{
 					&cli.JSONArguments[jsonrConfig]{
-						Name: "config", 
+						Name:        "config",
 						Destination: &config,
 					},
 				},

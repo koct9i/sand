@@ -1,4 +1,4 @@
-package size
+package humanize
 
 import (
 	"encoding/json/v2"

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/koct9i/sand/cli"
+	"github.com/koct9i/sand/cli/humanize"
 )
 
 const (
@@ -213,7 +214,7 @@ func commaSeparated(candidates map[string]string) cli.CompleteFunc {
 }
 
 func writeJSON(writer io.Writer, value any) error {
-	if err := json.MarshalWrite(writer, value, cli.JSONOptions); err != nil {
+	if err := json.MarshalWrite(writer, value, humanize.JSONOptions); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintln(writer)

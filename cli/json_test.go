@@ -13,9 +13,8 @@ import (
 	"time"
 
 	"github.com/koct9i/sand/cli"
-	"github.com/koct9i/sand/cli/duration"
+	"github.com/koct9i/sand/cli/humanize"
 	"github.com/koct9i/sand/cli/jsonr"
-	"github.com/koct9i/sand/cli/size"
 )
 
 type jsonrServer struct {
@@ -551,8 +550,8 @@ func TestRelaxedJSONFlagMarshalOptions(t *testing.T) {
 	flag := &cli.JSONFlag[config]{
 		Name: "config", Value: config{Size: 1024, Delay: time.Second},
 		Config: cli.JSONConfig{Options: json.JoinOptions(
-			json.WithMarshalers(json.JoinMarshalers(size.SizeMarshalFunc[uint64](), duration.DurationMarshalFunc())),
-			json.WithUnmarshalers(json.JoinUnmarshalers(size.SizeUnmarshalFunc[uint64](), duration.DurationUnmarshalFunc())),
+			json.WithMarshalers(json.JoinMarshalers(humanize.SizeMarshalFunc[uint64](), humanize.DurationMarshalFunc())),
+			json.WithUnmarshalers(json.JoinUnmarshalers(humanize.SizeUnmarshalFunc[uint64](), humanize.DurationUnmarshalFunc())),
 		)},
 	}
 	const wantDefault = `{size:1KiB delay:1s}`

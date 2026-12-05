@@ -533,6 +533,8 @@ func (s *Completion) setFlagValue(flag Flag, name, value string) {
 	if config, ok := flag.(interface{ IsSetForComplete() bool }); ok && config.IsSetForComplete() {
 		if err := flag.Set(name, value); err != nil {
 			s.Debug("completion: cannot set flag=%q value=%q: %v\n", name, value, err)
+		} else {
+			s.Debug("completion: set flag=%q value=%q\n", name, value)
 		}
 	}
 }
@@ -545,6 +547,8 @@ func (s *Completion) setArgumentValue(value string) {
 			if config, ok := argument.(interface{ IsSetForComplete() bool }); ok && config.IsSetForComplete() {
 				if _, err := argument.Parse([]string{value}); err != nil {
 					s.Debug("completion: cannot set argument=%q value=%q: %v\n", argument.Usage(), value, err)
+				} else {
+					s.Debug("completion: set argument=%q value=%q\n", argument.Usage(), value)
 				}
 			}
 			return

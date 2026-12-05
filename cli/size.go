@@ -9,23 +9,23 @@ import (
 
 	"github.com/urfave/cli/v3"
 
-	"github.com/koct9i/sand/cli/size"
+	"github.com/koct9i/sand/cli/humanize"
 )
 
 func ParseSize(s string, bitSize int) (uint64, error) {
-	return size.ParseSize(s, bitSize)
+	return humanize.ParseSize(s, bitSize)
 }
 
 func ParseSSize(s string, bitSize int) (int64, error) {
-	return size.ParseSSize(s, bitSize)
+	return humanize.ParseSSize(s, bitSize)
 }
 
 func FormatSize(s uint64) string {
-	return size.FormatSize(s)
+	return humanize.FormatSize(s)
 }
 
 func FormatSSize(s int64) string {
-	return size.FormatSSize(s)
+	return humanize.FormatSSize(s)
 }
 
 type (
